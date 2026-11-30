@@ -12,8 +12,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 wasm-bindgen = "0.2"
-audio-analysis-processing = { package = "moenarch-audio-analysis-processing", git = "https://github.com/moritzbrantner/audio-analysis.git", rev = "c82faa201407e7a4de4d5fe2c2d0859c02208c1e" }
-audio-analysis-rhythm = { package = "moenarch-audio-analysis-rhythm", git = "https://github.com/moritzbrantner/audio-analysis.git", rev = "c82faa201407e7a4de4d5fe2c2d0859c02208c1e" }
+audio-analysis-processing = { package = "moenarch-audio-analysis-processing", git = "https://github.com/moritzbrantner/audio-analysis.git", rev = "db4f0a84fefe28cb66a4852a4f72a1a2e654b40c" }
+audio-analysis-rhythm = { package = "moenarch-audio-analysis-rhythm", git = "https://github.com/moritzbrantner/audio-analysis.git", rev = "db4f0a84fefe28cb66a4852a4f72a1a2e654b40c" }
 
 [dev-dependencies]
 hound = "=3.5.1"
