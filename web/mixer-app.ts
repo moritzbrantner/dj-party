@@ -1,5 +1,6 @@
 import { AudioOutputRouter, outputDeviceLabel } from "./output-routing.js";
 import { DeckEffects, installDeckEffectsUi } from "./effects.js";
+import { applyMediaPlayState, seekSettled, subscribeMediaTransport } from "./media-transport.js";
 import { PerformanceControls } from "./performance.js";
 import init, {
   CuePoint,
@@ -60,6 +61,7 @@ class Deck {
   declare loopControls: any;
   declare loopOffButton: any;
   declare loopStatus: any;
+  declare loopWrapTarget: any;
   declare mixerGainGetter: any;
   declare mixerLevelSetter: any;
   declare monitorCueButton: any;
@@ -97,6 +99,7 @@ class Deck {
     this.downbeats = new Float64Array();
     this.baseBpm = null;
     this.activeLoop = null;
+    this.loopWrapTarget = null;
     this.animationFrame = null;
     this.performanceTransportListeners = new Set();
 
@@ -625,6 +628,12 @@ class Deck {
     }
   }
 
+  takeLoopWrapTarget() {
+    const target = this.loopWrapTarget;
+    this.loopWrapTarget = null;
+    return target;
+  }
+
   startPlaybackAnimation() {
     if (this.animationFrame !== null) {
       return;
@@ -636,7 +645,11 @@ class Deck {
         return;
       }
 
+      const position = this.audio.currentTime;
       this.enforceLoop();
+      if (this.audio.currentTime < position) {
+        this.loopWrapTarget = this.audio.currentTime;
+      }
       this.updateProgress();
       this.animationFrame = requestAnimationFrame(frame);
     };
@@ -1188,16 +1201,17 @@ export async function applyDeckPerformanceAction(deckId, action) {
   if (!deck || !action || typeof action !== "object") {
     return false;
   }
+  let applied = false;
   if (action.kind === "beat-jump") {
-    return deck.performance.beatJump(action.delta, {
+    applied = deck.performance.beatJump(action.delta, {
       share: false,
       originPositionSeconds: action.originPositionSeconds,
     }) === true;
+  } else if (action.kind === "seek") {
+    applied = deck.performance.seekTransportTarget(action.positionSeconds, { share: false }) === true;
   }
-  if (action.kind === "seek") {
-    return deck.performance.seekTransportTarget(action.positionSeconds, { share: false }) === true;
-  }
-  return false;
+  await seekSettled(deck.audio);
+  return applied;
 }
 
 export function captureDeckTransport(deckId) {
@@ -1228,15 +1242,11 @@ export function subscribeDeckTransport(deckId, listener) {
   if (!deck || typeof listener !== "function") {
     return () => {};
   }
-  const notify = () => listener(captureDeckTransport(deckId));
-  for (const eventName of ["play", "pause", "seeked"]) {
-    deck.audio.addEventListener(eventName, notify);
-  }
-  return () => {
-    for (const eventName of ["play", "pause", "seeked"]) {
-      deck.audio.removeEventListener(eventName, notify);
-    }
-  };
+  return subscribeMediaTransport(
+    deck.audio,
+    () => deck.takeLoopWrapTarget(),
+    () => listener(captureDeckTransport(deckId)),
+  );
 }
 
 export async function applyDeckTransport(deckId, value, { elapsedMs = 0 } = {}) {
@@ -1280,12 +1290,7 @@ export async function applyDeckTransport(deckId, value, { elapsedMs = 0 } = {}) 
   deck.audio.currentTime = target;
   deck.updateProgress();
 
-  if (value.playing === true) {
-    await deck.play();
-    return !deck.audio.paused;
-  }
-  deck.audio.pause();
-  return true;
+  return applyMediaPlayState(deck.audio, value.playing === true, () => deck.play());
 }
 
 function resolveSharedLoop(deck, value, durationSeconds) {

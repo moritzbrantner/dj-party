@@ -256,6 +256,79 @@ test("canonical sequence gaps fail closed and request reconciliation", async () 
   assert.equal(transport.sent[0].data.type, "dj-party/playback/snapshot-request");
 });
 
+test("back-to-back commands apply in order while the media element is still seeking", async () => {
+  let now = 1000;
+  const { transport, coordinator } = alignedGuest(() => now, new SlowPlayback({ a: TRACK_A, b: TRACK_B }));
+  await tick();
+  now = 1020;
+  transport.answerClock(1110);
+  transport.application("HOST", snapshotMessage(0, 1120));
+  await settle();
+  assert.equal(coordinator.snapshot().ready, true);
+  transport.sent.length = 0;
+
+  transport.application("HOST", commandMessage(1, 1120, "a", deckState(TRACK_A, { positionSeconds: 20 })));
+  transport.application("HOST", commandMessage(2, 1120, "b", deckState(TRACK_B, { positionSeconds: 30 })));
+  await settle();
+
+  assert.deepEqual(
+    coordinator.playback.applied.slice(-2).map(({ deckId, state }) => [deckId, state.positionSeconds]),
+    [["a", 20], ["b", 30]],
+  );
+  assert.deepEqual(transport.sent, [], "no resnapshot was needed");
+  assert.equal(coordinator.snapshot().ready, true);
+  assert.equal(coordinator.snapshot().canonicalSequence, 2);
+});
+
+test("a stalled clock is measured again instead of waiting forever for a usable snapshot", async () => {
+  let now = 1000;
+  const { transport, coordinator } = alignedGuest(() => now, new FakePlayback({ a: TRACK_A }));
+  now = 1020;
+  transport.answerClock(1110);
+  transport.application("HOST", snapshotMessage(0, 1120));
+  await tick();
+  assert.equal(coordinator.snapshot().ready, true);
+
+  // The guest slept for a minute: host time moved on, the guest's monotonic clock did not.
+  transport.sent.length = 0;
+  transport.application("HOST", commandMessage(1, 61_120, "a", deckState(TRACK_A, { positionSeconds: 20 })));
+  await tick();
+  if (transport.sent.at(-1).data.type.endsWith("snapshot-request")) {
+    transport.application("HOST", snapshotMessage(1, 61_120));
+    await tick();
+  }
+
+  assert.equal(transport.sent.at(-1).data.type, "dj-party/playback/clock-request");
+  transport.answerClock(61_130);
+  assert.equal(transport.sent.at(-1).data.type, "dj-party/playback/snapshot-request");
+  transport.application("HOST", snapshotMessage(1, 61_130));
+  await tick();
+  assert.equal(coordinator.snapshot().ready, true);
+  assert.equal(coordinator.snapshot().canonicalSequence, 1);
+});
+
+function alignedGuest(now, playback) {
+  const transport = new FakeTransport({ participantId: "GUEST", hostParticipantId: "HOST", compatiblePeerIds: ["HOST"] });
+  const coordinator = new SharedPlaybackCoordinator({ now, clockSampleTarget: 1 });
+  coordinator.registerPlayback(playback);
+  coordinator.attachTransport(transport);
+  return { transport, coordinator };
+}
+
+function snapshotMessage(sequence, hostTimeMs) {
+  return {
+    type: "dj-party/playback/snapshot",
+    protocol: SHARED_PLAYBACK_PROTOCOL,
+    sequence,
+    hostTimeMs,
+    state: snapshotState(),
+  };
+}
+
+function commandMessage(sequence, hostTimeMs, deckId, state) {
+  return { type: "dj-party/playback/command", protocol: SHARED_PLAYBACK_PROTOCOL, sequence, hostTimeMs, deckId, state };
+}
+
 class FakeTransport extends EventTarget {
   constructor({ participantId, hostParticipantId, compatiblePeerIds }) {
     super();
@@ -275,6 +348,18 @@ class FakeTransport extends EventTarget {
   broadcastApplicationReliable(data) {
     this.broadcasts.push(data);
     return this.current.compatiblePeerIds.length;
+  }
+
+  answerClock(hostTimeMs) {
+    const request = this.sent.findLast(({ data }) => data.type.endsWith("clock-request")).data;
+    this.application("HOST", {
+      type: "dj-party/playback/clock-response",
+      protocol: SHARED_PLAYBACK_PROTOCOL,
+      requestId: request.requestId,
+      guestSentAtMs: request.guestSentAtMs,
+      hostReceivedAtMs: hostTimeMs,
+      hostSentAtMs: hostTimeMs,
+    });
   }
 
   application(peerId, data) {
@@ -306,6 +391,17 @@ class FakePlayback {
     this.applied.push({ deckId, state, context });
     return true;
   }
+}
+
+class SlowPlayback extends FakePlayback {
+  async applyDeckState(deckId, state, context) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return super.applyDeckState(deckId, state, context);
+  }
+}
+
+function settle() {
+  return new Promise((resolve) => setTimeout(resolve, 60));
 }
 
 function tick() {
