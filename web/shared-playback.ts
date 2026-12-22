@@ -15,6 +15,7 @@ const DEFAULT_CLOCK_SAMPLE_TARGET = 3;
 const MAX_TRACK_SECONDS = 12 * 60 * 60;
 const MAX_MESSAGE_AGE_MS = 10_000;
 const MAX_CLOCK_RTT_MS = 5_000;
+const MAX_APPLY_WAIT_MS = 5_000;
 const MIN_PLAYBACK_RATE = 0.84;
 const MAX_PLAYBACK_RATE = 1.16;
 const LOOP_BEAT_COUNTS = new Set([1, 2, 4, 8]);
@@ -89,6 +90,7 @@ export function calculateClockSample({ guestSentAtMs, hostReceivedAtMs, hostSent
 }
 
 export class SharedPlaybackCoordinator extends EventTarget {
+  declare applyQueue: any;
   declare blockedDeckIds: any;
   declare canonicalSequence: any;
   declare clockOffsetMs: any;
@@ -112,6 +114,7 @@ export class SharedPlaybackCoordinator extends EventTarget {
     if (!Number.isSafeInteger(clockSampleTarget) || clockSampleTarget < 1 || clockSampleTarget > 8) {
       throw new Error("clockSampleTarget must be between 1 and 8");
     }
+    this.applyQueue = Promise.resolve();
     this.now = now;
     this.clockSampleTarget = clockSampleTarget;
     this.transport = null;
@@ -169,7 +172,7 @@ export class SharedPlaybackCoordinator extends EventTarget {
     transport.addEventListener(
       "application-message",
       (event) => {
-        void this.#receive(event.detail?.peerId, event.detail?.data);
+        this.#receive(event.detail?.peerId, event.detail?.data);
       },
       { signal },
     );
@@ -482,7 +485,7 @@ export class SharedPlaybackCoordinator extends EventTarget {
     }
   }
 
-  async #receive(peerId, data) {
+  #receive(peerId, data) {
     if (typeof peerId !== "string" || !this.transport || !data || typeof data !== "object") {
       return;
     }
@@ -499,87 +502,95 @@ export class SharedPlaybackCoordinator extends EventTarget {
         this.#sendSnapshot(peerId);
         return;
       }
-      if ((data.type !== REQUEST_TYPE && data.type !== PERFORMANCE_REQUEST_TYPE) || !this.playback) {
-        return;
+      if (data.type === REQUEST_TYPE || data.type === PERFORMANCE_REQUEST_TYPE) {
+        this.#enqueue((transport) => this.#acceptRequest(peerId, data, transport));
       }
-      const requestSequence = positiveSafeInteger(data.requestSequence);
-      const deckId = DECK_IDS.includes(data.deckId) ? data.deckId : null;
-      if (!requestSequence || !deckId) {
-        return;
-      }
-      const state = data.type === REQUEST_TYPE ? validateDeckPlaybackState(data.state) : null;
-      const action = data.type === PERFORMANCE_REQUEST_TYPE ? validatePerformanceAction(data.action) : null;
-      if ((data.type === REQUEST_TYPE && !state) || (data.type === PERFORMANCE_REQUEST_TYPE && !action)) {
-        return;
-      }
-      const previous = this.lastRequestSequenceByPeer.get(peerId) ?? 0;
-      if (requestSequence <= previous) {
-        return;
-      }
-      this.lastRequestSequenceByPeer.set(peerId, requestSequence);
+      return;
+    }
 
-      if (action) {
-        if (
-          typeof this.playback.canApplyPerformanceAction !== "function" ||
-          typeof this.playback.applyPerformanceAction !== "function" ||
-          !this.playback.canApplyPerformanceAction(deckId, action)
-        ) {
-          return;
-        }
-        const applied = await this.playback.applyPerformanceAction(deckId, action, {
-          source: "remote-request",
-          peerId,
-        });
-        if (applied === false) {
-          return;
-        }
-        const canonicalState = validateDeckPlaybackState(this.playback.captureState?.()?.[deckId]);
-        if (!canonicalState || canonicalState.trackContentId !== action.trackContentId) {
-          return;
-        }
-        this.transport.broadcastApplicationReliable(this.#canonicalize(deckId, canonicalState));
-        this.#emitChange();
-        return;
-      }
+    if (peerId !== this.transport.snapshot()?.hostParticipantId) {
+      return;
+    }
+    if (data.type === CLOCK_RESPONSE_TYPE) {
+      this.#acceptClockResponse(data);
+    } else if (data.type === COMMAND_TYPE) {
+      this.#enqueue((transport) => this.#acceptCanonicalCommand(data, transport));
+    } else if (data.type === SNAPSHOT_TYPE) {
+      this.#enqueue((transport) => this.#acceptSnapshot(data, transport));
+    }
+  }
 
-      if (!this.playback.canApplyDeckState(deckId, state)) {
+  // Applying a state waits for the media element, so messages that arrive meanwhile must
+  // not overtake it: sequence checks are only meaningful once the previous state is in place.
+  // The wait is bounded because a browser may leave play() pending until the user interacts.
+  #enqueue(apply) {
+    const transport = this.transport;
+    this.applyQueue = this.applyQueue
+      .then(() => (this.transport === transport ? withinApplyWait(apply(transport)) : undefined))
+      .catch((error) => console.error("Shared playback message could not be applied", error));
+  }
+
+  async #acceptRequest(peerId, data, transport) {
+    if (!this.playback) {
+      return;
+    }
+    const requestSequence = positiveSafeInteger(data.requestSequence);
+    const deckId = DECK_IDS.includes(data.deckId) ? data.deckId : null;
+    if (!requestSequence || !deckId) {
+      return;
+    }
+    const state = data.type === REQUEST_TYPE ? validateDeckPlaybackState(data.state) : null;
+    const action = data.type === PERFORMANCE_REQUEST_TYPE ? validatePerformanceAction(data.action) : null;
+    if ((data.type === REQUEST_TYPE && !state) || (data.type === PERFORMANCE_REQUEST_TYPE && !action)) {
+      return;
+    }
+    const previous = this.lastRequestSequenceByPeer.get(peerId) ?? 0;
+    if (requestSequence <= previous) {
+      return;
+    }
+    this.lastRequestSequenceByPeer.set(peerId, requestSequence);
+
+    if (action) {
+      if (
+        typeof this.playback.canApplyPerformanceAction !== "function" ||
+        typeof this.playback.applyPerformanceAction !== "function" ||
+        !this.playback.canApplyPerformanceAction(deckId, action)
+      ) {
         return;
       }
-      const applied = await this.playback.applyDeckState(deckId, state, {
-        elapsedMs: 0,
+      const applied = await this.playback.applyPerformanceAction(deckId, action, {
         source: "remote-request",
         peerId,
       });
-      if (applied === false) {
+      if (applied === false || this.transport !== transport) {
         return;
       }
-      const canonicalState = validateDeckPlaybackState(this.playback.captureState()?.[deckId]);
-      if (!canonicalState) {
+      const canonicalState = validateDeckPlaybackState(this.playback.captureState?.()?.[deckId]);
+      if (!canonicalState || canonicalState.trackContentId !== action.trackContentId) {
         return;
       }
-      this.transport.broadcastApplicationReliable(this.#canonicalize(deckId, canonicalState));
+      transport.broadcastApplicationReliable(this.#canonicalize(deckId, canonicalState));
       this.#emitChange();
       return;
     }
 
-    const host = this.transport.snapshot()?.hostParticipantId;
-    if (peerId !== host) {
+    if (!this.playback.canApplyDeckState(deckId, state)) {
       return;
     }
-
-    if (data.type === CLOCK_RESPONSE_TYPE) {
-      this.#acceptClockResponse(data);
+    const applied = await this.playback.applyDeckState(deckId, state, {
+      elapsedMs: 0,
+      source: "remote-request",
+      peerId,
+    });
+    if (applied === false || this.transport !== transport) {
       return;
     }
-    if (!this.playback || !this.clockReady) {
+    const canonicalState = validateDeckPlaybackState(this.playback.captureState()?.[deckId]);
+    if (!canonicalState) {
       return;
     }
-
-    if (data.type === COMMAND_TYPE) {
-      await this.#acceptCanonicalCommand(data);
-    } else if (data.type === SNAPSHOT_TYPE) {
-      await this.#acceptSnapshot(data);
-    }
+    transport.broadcastApplicationReliable(this.#canonicalize(deckId, canonicalState));
+    this.#emitChange();
   }
 
   #answerClockRequest(peerId, data) {
@@ -639,7 +650,10 @@ export class SharedPlaybackCoordinator extends EventTarget {
     return true;
   }
 
-  async #acceptCanonicalCommand(data) {
+  async #acceptCanonicalCommand(data, transport) {
+    if (!this.playback || !this.clockReady) {
+      return false;
+    }
     const sequence = positiveSafeInteger(data.sequence);
     const hostTimeMs = finiteTimestamp(data.hostTimeMs) ? data.hostTimeMs : null;
     const deckId = DECK_IDS.includes(data.deckId) ? data.deckId : null;
@@ -656,10 +670,7 @@ export class SharedPlaybackCoordinator extends EventTarget {
     }
     const elapsedMs = this.#elapsedSinceHost(hostTimeMs);
     if (elapsedMs === null) {
-      this.ready = false;
-      this.snapshotRequestPending = false;
-      this.#requestSnapshot();
-      this.#emitChange();
+      this.#remeasureClock();
       return false;
     }
     if (!this.playback.canApplyDeckState(deckId, state)) {
@@ -675,7 +686,10 @@ export class SharedPlaybackCoordinator extends EventTarget {
       source: "canonical",
       sequence,
     });
-    this.lastCanonicalSequence = sequence;
+    if (this.transport !== transport) {
+      return false;
+    }
+    this.lastCanonicalSequence = Math.max(this.lastCanonicalSequence, sequence);
     if (applied === false) {
       this.ready = false;
       this.blockedDeckIds.add(deckId);
@@ -684,15 +698,18 @@ export class SharedPlaybackCoordinator extends EventTarget {
     return applied !== false;
   }
 
-  async #acceptSnapshot(data) {
+  async #acceptSnapshot(data, transport) {
+    if (!this.playback || !this.clockReady) {
+      return false;
+    }
     const sequence = nonNegativeSafeInteger(data.sequence);
     const hostTimeMs = finiteTimestamp(data.hostTimeMs) ? data.hostTimeMs : null;
     const snapshot = validatePlaybackSnapshot(data.state);
     if (sequence === null || hostTimeMs === null || !snapshot || sequence < this.lastCanonicalSequence) {
       return false;
     }
-    const elapsedMs = this.#elapsedSinceHost(hostTimeMs);
-    if (elapsedMs === null) {
+    if (this.#elapsedSinceHost(hostTimeMs) === null) {
+      this.#remeasureClock();
       return false;
     }
     const blocked = DECK_IDS.filter((deckId) => snapshot[deckId] && !this.playback.canApplyDeckState(deckId, snapshot[deckId]));
@@ -711,10 +728,13 @@ export class SharedPlaybackCoordinator extends EventTarget {
         continue;
       }
       const applied = await this.playback.applyDeckState(deckId, state, {
-        elapsedMs,
+        elapsedMs: this.#elapsedSinceHost(hostTimeMs) ?? 0,
         source: "snapshot",
         sequence,
       });
+      if (this.transport !== transport) {
+        return false;
+      }
       if (applied === false) {
         this.ready = false;
         this.blockedDeckIds.add(deckId);
@@ -726,6 +746,18 @@ export class SharedPlaybackCoordinator extends EventTarget {
     this.ready = true;
     this.#emitChange();
     return true;
+  }
+
+  // A host timestamp outside the accepted window means the measured offset no longer holds,
+  // for example because one of the machines slept and its monotonic clock stood still.
+  #remeasureClock() {
+    this.ready = false;
+    this.snapshotRequestPending = false;
+    this.clockRequestPending = null;
+    this.clockSamples = [];
+    this.clockReady = false;
+    this.#requestClockSample();
+    this.#emitChange();
   }
 
   #elapsedSinceHost(hostTimeMs) {
@@ -781,6 +813,14 @@ export class SharedPlaybackCoordinator extends EventTarget {
 }
 
 export const sharedPlaybackSession = new SharedPlaybackCoordinator();
+
+function withinApplyWait(applying) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(resolve, MAX_APPLY_WAIT_MS);
+  });
+  return Promise.race([applying, timeout]).finally(() => clearTimeout(timer));
+}
 
 function epochNow() {
   if (globalThis.performance && Number.isFinite(globalThis.performance.timeOrigin)) {

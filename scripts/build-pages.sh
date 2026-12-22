@@ -48,6 +48,7 @@ for required in \
   "$OUTPUT_DIR/shared-session.js" \
   "$OUTPUT_DIR/shared-session-transport.js" \
   "$OUTPUT_DIR/shared-playback.js" \
+  "$OUTPUT_DIR/media-transport.js" \
   "$OUTPUT_DIR/shared-assets.js" \
   "$OUTPUT_DIR/collaborative-assets.js" \
   "$OUTPUT_DIR/collaborative-mixer.js" \
