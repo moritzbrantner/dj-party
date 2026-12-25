@@ -220,37 +220,35 @@ class BrowserTrackLibrary {
       return;
     }
 
-    const topbar = document.querySelector(".topbar");
-    if (!topbar) {
+    const mixer = document.querySelector(".mixer");
+    if (!mixer) {
       return;
     }
 
-    topbar.insertAdjacentHTML(
+    mixer.insertAdjacentHTML(
       "afterend",
       `<section id="music-library" class="music-library" aria-labelledby="music-library-title">
         <div class="library-heading">
           <div>
-            <p class="library-eyebrow">Music collection</p>
-            <h2 id="music-library-title">Your browser-local tracks</h2>
-            <p class="library-description">Import many songs once, then load any saved track into either deck. Audio stays on this device.</p>
+            <h2 id="music-library-title">Your tracks</h2>
+            <p class="library-description">Tracks you load are kept in this browser, so you can load them again on your next visit.</p>
           </div>
           <div class="library-import-actions">
             <input id="library-files" class="library-file-input" type="file" accept="audio/*,.aac,.aif,.aiff,.flac,.m4a,.mp3,.mp4,.oga,.ogg,.opus,.wav,.webm" multiple />
-            <label class="library-button library-button-primary" for="library-files">Import files</label>
+            <label class="library-button library-button-primary" for="library-files">Add files</label>
             <input id="library-folder" class="library-file-input" type="file" accept="audio/*,.aac,.aif,.aiff,.flac,.m4a,.mp3,.mp4,.oga,.ogg,.opus,.wav,.webm" webkitdirectory directory multiple />
-            <label class="library-button" for="library-folder">Import folder</label>
+            <label class="library-button" for="library-folder">Add folder</label>
           </div>
         </div>
         <div id="library-import-surface" class="library-import-surface">
           <div class="library-toolbar">
-            <label class="library-search-label" for="library-search">
+            <label class="library-search-label" for="library-search" hidden>
               <span>Find a track</span>
-              <input id="library-search" type="search" placeholder="Search filenames" autocomplete="off" />
+              <input id="library-search" type="search" placeholder="Search by file name" autocomplete="off" />
             </label>
-            <output id="library-status" class="library-status" aria-live="polite">Opening local collection…</output>
+            <output id="library-status" class="library-status" aria-live="polite">Opening your tracks…</output>
           </div>
           <div id="library-track-list" class="library-track-list" role="list"></div>
-          <p class="library-drop-hint">You can also drop multiple audio files anywhere in this collection.</p>
         </div>
       </section>`,
     );
@@ -329,15 +327,15 @@ class BrowserTrackLibrary {
       this.render();
       this.setStatus(
         this.records.length === 0
-          ? "No saved tracks yet"
-          : `${this.records.length} saved ${this.records.length === 1 ? "track" : "tracks"} ready`,
+          ? ""
+          : `${this.records.length} saved ${this.records.length === 1 ? "track" : "tracks"}`,
       );
       return true;
     } catch (error) {
       console.error("Could not open browser-local track library", error);
       this.storageReady = false;
       this.render();
-      this.setStatus("Persistent library unavailable; direct deck loading still works");
+      this.setStatus("This browser cannot keep tracks between visits. You can still load files into the decks.");
       return false;
     }
   }
@@ -346,20 +344,20 @@ class BrowserTrackLibrary {
     const supported = values.map(importItem).filter((entry) => isSupportedAudioFile(entry.file));
     if (supported.length === 0) {
       if (!silent && values.length > 0) {
-        this.setStatus("No supported audio files were selected");
+        this.setStatus("None of those are audio files. Use MP3, WAV, FLAC, OGG or M4A.");
       }
       return null;
     }
 
     if (!(await this.ready)) {
       if (!silent) {
-        this.setStatus("Persistent library is unavailable in this browser");
+        this.setStatus("This browser cannot keep tracks between visits. Load the file into a deck instead.");
       }
       return null;
     }
 
     if (!silent) {
-      this.setStatus(`Saving ${supported.length} ${supported.length === 1 ? "track" : "tracks"} locally…`);
+      this.setStatus(`Saving ${supported.length} ${supported.length === 1 ? "track" : "tracks"}…`);
     }
 
     try {
@@ -394,6 +392,7 @@ class BrowserTrackLibrary {
     }
 
     this.list.replaceChildren();
+    this.search.closest("label").hidden = this.records.length === 0;
     const sorted = [...this.records].sort((left, right) =>
       left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" }),
     );
@@ -404,7 +403,7 @@ class BrowserTrackLibrary {
     if (visible.length === 0) {
       const empty = document.createElement("p");
       empty.className = "library-empty";
-      empty.textContent = this.records.length === 0 ? "Import audio files to build your local collection." : "No tracks match this search.";
+      empty.textContent = this.records.length === 0 ? "No tracks yet. Add files, or drop them here." : "No tracks match this search.";
       this.list.append(empty);
       return;
     }
@@ -473,23 +472,30 @@ class BrowserTrackLibrary {
         type: record.type,
         lastModified: record.lastModified,
       });
-      const input = document.querySelector<HTMLInputElement>(`#deck-${deckId}-file`);
-      const transfer = createDataTransfer();
-      if (!input || !transfer) {
-        this.setStatus("This browser cannot hand saved tracks back to the deck picker");
-        return;
-      }
-
-      transfer.items.add(file);
-      input.files = transfer.files;
-      this.deckPersistenceSkips.add(deckId);
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-      this.setStatus(`Loaded ${stripExtension(record.name)} into Deck ${deckId.toUpperCase()}`);
+      this.setStatus(
+        this.placeOnDeck(file, deckId)
+          ? `Loaded ${stripExtension(record.name)} into Deck ${deckId.toUpperCase()}`
+          : "This browser cannot load saved tracks into a deck. Choose the file on the deck instead.",
+      );
     } catch (error) {
-      this.deckPersistenceSkips.delete(deckId);
       console.error(`Could not load saved track into Deck ${deckId.toUpperCase()}`, error);
       this.setStatus("Could not load that saved track");
     }
+  }
+
+  /** Loads a file through the deck's own file input, without adding it to the saved tracks. */
+  placeOnDeck(file, deckId) {
+    const input = document.querySelector<HTMLInputElement>(`#deck-${deckId}-file`);
+    const transfer = createDataTransfer();
+    if (!input || !transfer) {
+      return false;
+    }
+
+    transfer.items.add(file);
+    input.files = transfer.files;
+    this.deckPersistenceSkips.add(deckId);
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
   }
 
   async removeTrack(id) {
@@ -497,7 +503,7 @@ class BrowserTrackLibrary {
       await this.store.remove(id);
       this.records = this.records.filter((record) => record.id !== id);
       this.render();
-      this.setStatus("Removed from this browser collection; the original file was not changed");
+      this.setStatus("Removed from this list. Your original file is unchanged.");
     } catch (error) {
       console.error("Could not remove track from browser-local library", error);
       this.setStatus("Could not remove that track from the collection");

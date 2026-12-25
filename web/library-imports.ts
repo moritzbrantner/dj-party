@@ -50,7 +50,7 @@ class LibraryImports {
       actions.insertAdjacentHTML(
         "beforeend",
         `<input id="library-package" class="library-file-input" type="file" accept=".zip,.m3u,.m3u8,application/zip,audio/x-mpegurl,application/vnd.apple.mpegurl" multiple />
-         <label class="library-button" for="library-package">Import ZIP / playlist</label>`,
+         <label class="library-button" for="library-package">Add ZIP or playlist</label>`,
       );
     }
 
@@ -58,13 +58,10 @@ class LibraryImports {
     if (importSurface && !document.querySelector("#library-playlists")) {
       importSurface.insertAdjacentHTML(
         "beforeend",
-        `<section id="library-playlists" class="library-playlists" aria-labelledby="library-playlists-title">
+        `<section id="library-playlists" class="library-playlists" hidden aria-labelledby="library-playlists-title">
           <div class="library-playlists-heading">
-            <div>
-              <span class="library-playlists-kicker">Imported playlists</span>
-              <strong id="library-playlists-title">Saved local sets</strong>
-            </div>
-            <span class="library-playlists-note">M3U entries only match tracks already stored in this browser.</span>
+            <strong id="library-playlists-title">Playlists</strong>
+            <span class="library-playlists-note">A playlist file only finds tracks that are already in the list above.</span>
           </div>
           <div id="library-playlist-list" class="library-playlist-list"></div>
         </section>`,
@@ -190,11 +187,8 @@ class LibraryImports {
     }
 
     this.list.replaceChildren();
+    document.querySelector<HTMLElement>("#library-playlists").hidden = this.playlists.length === 0;
     if (this.playlists.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "library-empty";
-      empty.textContent = "Import an M3U/M3U8 file, or a ZIP containing one, to save a local set order.";
-      this.list.append(empty);
       return;
     }
 
@@ -252,7 +246,7 @@ class LibraryImports {
     await transactionDone(transaction);
     this.playlists = this.playlists.filter((playlist) => playlist.id !== id);
     this.render();
-    this.library.setStatus("Removed the browser-local playlist; saved tracks were not changed");
+    this.library.setStatus("Playlist removed. Your saved tracks are still here.");
   }
 
   async openDatabase() {

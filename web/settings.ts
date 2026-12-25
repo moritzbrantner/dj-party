@@ -311,33 +311,22 @@ function installSettingsUi(session: SettingsSession, initialMessage: string) {
     return null;
   }
 
-  let actions = topbar.querySelector(".topbar-actions");
-  if (!actions) {
-    actions = document.createElement("div");
-    actions.className = "topbar-actions";
-    topbar.insertBefore(actions, sessionStatus);
-    actions.append(sessionStatus);
-  }
-
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "settings-button";
+  button.className = "topbar-button";
   button.textContent = "Settings";
   button.setAttribute("aria-haspopup", "dialog");
-  actions.append(button);
+  sessionStatus.before(button);
 
   const dialog = document.createElement("dialog");
   dialog.className = "settings-dialog";
   dialog.setAttribute("aria-labelledby", "settings-title");
   dialog.innerHTML = `
     <div class="settings-dialog-header">
-      <div>
-        <p class="settings-eyebrow">Local preferences</p>
-        <h2 id="settings-title">Settings</h2>
-      </div>
+      <h2 id="settings-title">Settings</h2>
       <button class="settings-close" type="button" aria-label="Close settings">×</button>
     </div>
-    <p class="settings-foundation-note">Validated by the shared settings foundation. These preferences stay on this device and are not synchronized with the DJ session.</p>
+    <p class="settings-foundation-note">Saved in this browser only. Other DJs in a session keep their own.</p>
     <output class="settings-status" aria-live="polite"></output>
     <div class="settings-fields"></div>
   `;

@@ -1,9 +1,9 @@
+import { isSupportedAudioFile } from "./library.js";
 import { validatePerformanceAction } from "./performance-transport.js";
 import { sharedPlaybackSession } from "./shared-playback.js";
 import { trackContentIdForFile } from "./track-identity.js";
 
 const DECK_IDS = ["a", "b"];
-const AUDIO_FILE_PATTERN = /\.(mp3|wav|ogg|m4a|aac|flac)$/i;
 const METADATA_POLL_MS = 50;
 const MAX_METADATA_POLLS = 400;
 
@@ -216,7 +216,7 @@ export class CollaborativePlaybackAdapter {
         "change",
         () => {
           const [file] = fileInput.files ?? [];
-          if (looksLikeAudio(file)) {
+          if (isSupportedAudioFile(file)) {
             void this.#identifyTrack(deckId, file);
           }
         },
@@ -226,14 +226,14 @@ export class CollaborativePlaybackAdapter {
         "drop",
         (event) => {
           const [file] = event.dataTransfer?.files ?? [];
-          if (looksLikeAudio(file)) {
+          if (isSupportedAudioFile(file)) {
             void this.#identifyTrack(deckId, file);
           }
         },
         { signal, capture: true },
       );
       const [initial] = fileInput?.files ?? [];
-      if (looksLikeAudio(initial)) {
+      if (isSupportedAudioFile(initial)) {
         void this.#identifyTrack(deckId, initial);
       }
     }
@@ -349,16 +349,16 @@ export class CollaborativePlaybackAdapter {
       return;
     }
     if (snapshot.blockedDeckIds?.length) {
-      this.status.textContent = `Shared playback needs matching track and beat grid on Deck ${snapshot.blockedDeckIds.join("/").toUpperCase()}`;
+      this.status.textContent = `Playback is not shared: both DJs need the same file with a found beat on Deck ${snapshot.blockedDeckIds.join(" and ").toUpperCase()}`;
       return;
     }
     if (snapshot.role === "guest" && !snapshot.clockReady) {
-      this.status.textContent = "Shared playback measuring host clock";
+      this.status.textContent = "Playback: measuring the delay to the host";
       return;
     }
     this.status.textContent = snapshot.ready
-      ? `Shared playback aligned · sequence ${snapshot.canonicalSequence}`
-      : "Shared playback waiting for host state";
+      ? "Playback shared"
+      : "Playback: waiting for the host";
   }
 }
 
@@ -400,10 +400,6 @@ function projectSharedPosition(state, elapsedMs) {
   }
   const offset = ((advanced - state.loop.startSeconds) % span + span) % span;
   return state.loop.startSeconds + offset;
-}
-
-function looksLikeAudio(file) {
-  return Boolean(file && (String(file.type ?? "").startsWith("audio/") || AUDIO_FILE_PATTERN.test(String(file.name ?? ""))));
 }
 
 function nextFrame() {

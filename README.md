@@ -15,6 +15,8 @@ The app can:
 - search the collection and load any saved track into Deck A or Deck B without re-selecting the original file;
 - load local audio files directly into two independent decks;
 - drag and drop MP3 and other browser-supported audio files;
+- try the mixer without own files: two demo tracks are synthesised in the browser by `web/demo-tracks.ts`, with no samples or downloads;
+- control both decks and the crossfader from the keyboard (press `?` for the list, defined in `web/shortcuts.ts`);
 - play, pause, restart, seek, and control deck level;
 - mix decks with a Rust-owned equal-power crossfader;
 - shape each deck with Rust-owned Low/Mid/High ±12 dB product semantics and a bipolar low-pass ↔ bypass ↔ high-pass sweep;

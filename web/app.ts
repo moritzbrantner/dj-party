@@ -1,6 +1,7 @@
 import { installCollaborativeAssetTransfer } from "./collaborative-assets.js";
 import { installCollaborativeMixer } from "./collaborative-mixer.js";
 import { installCollaborativePlayback } from "./collaborative-playback.js";
+import { installDesk, showMixerFailure } from "./desk.js";
 import { installLibraryImports } from "./library-imports.js";
 import { installTrackLibrary } from "./library.js";
 import { installMultiplayerSessions } from "./multiplayer.js";
@@ -24,6 +25,12 @@ void installDjPartySettings().catch((error) => {
 const multiplayer = installMultiplayerSessions();
 installSharedSessionTransport(multiplayer);
 installCollaborativeAssetTransfer(library);
-const mixerModule = await import("./mixer-app.js");
-installCollaborativeMixer();
-installCollaborativePlayback(mixerModule);
+installDesk(library);
+try {
+  const mixerModule = await import("./mixer-app.js");
+  installCollaborativeMixer();
+  installCollaborativePlayback(mixerModule);
+} catch (error) {
+  console.error("DJ Party mixer could not be loaded", error);
+  showMixerFailure();
+}
