@@ -208,12 +208,12 @@ export class CollaborativeMixerControls {
       return;
     }
     if (snapshot.role === "host") {
-      this.status.textContent = `Shared mixer host · sequence ${snapshot.canonicalSequence}`;
+      this.status.textContent = "Mixer shared, you are the host";
       return;
     }
     this.status.textContent = snapshot.ready
-      ? `Shared mixer synced · sequence ${snapshot.canonicalSequence}`
-      : "Shared mixer waiting for host state";
+      ? "Mixer shared"
+      : "Mixer: waiting for the host";
   }
 }
 

@@ -49,12 +49,6 @@ export function installSharedSessionTransport(multiplayerUi) {
     );
   }
 
-  const note = typeof document === "undefined" ? null : document.querySelector(".multiplayer-note");
-  if (note) {
-    note.textContent =
-      "The setup service remains signaling/control-plane only. Mixer and playback commands stay bounded; a track crosses only after explicit sender and receiver approval on the verified peer content channel. Hardware routing remains local.";
-  }
-
   return {
     detach,
     close() {

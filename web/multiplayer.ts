@@ -382,6 +382,10 @@ export function installMultiplayerSessions() {
   return new MultiplayerSessionUi().install();
 }
 
+const IDLE_STATUS = "Not connected";
+const NOBODY_CONNECTED = "Nobody else is here yet";
+const TOPBAR_IDLE = "Mix with others";
+
 class MultiplayerSessionUi extends EventTarget {
   declare apiInput: any;
   declare controller: any;
@@ -433,48 +437,50 @@ class MultiplayerSessionUi extends EventTarget {
   }
 
   installMarkup() {
-    const topbar = document.querySelector(".topbar");
-    if (!topbar || document.querySelector("#multiplayer-session")) {
+    const before = document.querySelector("#music-library") ?? document.querySelector(".mixer");
+    if (!before || document.querySelector("#multiplayer-session")) {
       return;
     }
 
-    topbar.insertAdjacentHTML(
+    before.insertAdjacentHTML(
       "afterend",
-      `<section id="multiplayer-session" class="multiplayer-session" aria-labelledby="multiplayer-title">
-        <div class="multiplayer-heading">
-          <div>
-            <span class="multiplayer-kicker">Optional network session</span>
-            <strong id="multiplayer-title">Connect DJs peer to peer</strong>
-          </div>
-          <output id="multiplayer-status" class="multiplayer-status" aria-live="polite">Local mixer only</output>
-        </div>
+      `<details id="multiplayer-session" class="multiplayer-session">
+        <summary class="multiplayer-heading">
+          <strong id="multiplayer-title">Mix with others</strong>
+          <output id="multiplayer-status" class="multiplayer-status" aria-live="polite">${IDLE_STATUS}</output>
+        </summary>
+        <p class="multiplayer-note">
+          Up to 16 people can share one mixer. Someone has to run a
+          <a href="https://github.com/moritzbrantner/multiplayer-setup-service">setup service</a>, which connects the
+          browsers to each other. Enter its address, then host a session or join one with a code. The service never
+          receives your music.
+        </p>
         <div class="multiplayer-controls">
           <label class="multiplayer-field multiplayer-api-field" for="multiplayer-api">
-            <span>Setup service</span>
+            <span>Setup service address</span>
             <input id="multiplayer-api" type="url" inputmode="url" placeholder="https://multiplayer.example.com" autocomplete="url" />
           </label>
           <label class="multiplayer-field multiplayer-size-field" for="multiplayer-size">
-            <span>Players</span>
+            <span>DJs</span>
             <input id="multiplayer-size" type="number" min="2" max="16" step="1" value="4" />
           </label>
           <button id="multiplayer-host" class="secondary-button" type="button">Host session</button>
           <label class="multiplayer-field multiplayer-code-field" for="multiplayer-code">
-            <span>Lobby code</span>
+            <span>Session code</span>
             <input id="multiplayer-code" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="0123-ABCD-EFGH" />
           </label>
           <button id="multiplayer-join" class="secondary-button" type="button">Join session</button>
           <button id="multiplayer-leave" class="mini-button" type="button" disabled>Leave</button>
         </div>
-        <div class="multiplayer-live">
+        <div class="multiplayer-live" hidden>
           <div class="multiplayer-invite">
             <span>Invite</span>
             <output id="multiplayer-invite-code">—</output>
             <button id="multiplayer-copy" class="mini-button" type="button" disabled>Copy link</button>
           </div>
-          <output id="multiplayer-peer-status" class="multiplayer-peer-status" aria-live="polite">No peer links</output>
+          <output id="multiplayer-peer-status" class="multiplayer-peer-status" aria-live="polite">${NOBODY_CONNECTED}</output>
         </div>
-        <p class="multiplayer-note">The setup service handles lobby admission and WebRTC signaling. Track transfer, when explicitly approved, stays peer to peer on the reusable verified content channel.</p>
-      </section>`,
+      </details>`,
     );
 
     this.panel = document.querySelector("#multiplayer-session");
@@ -492,9 +498,14 @@ class MultiplayerSessionUi extends EventTarget {
     const currentUrl = new URL(window.location.href);
     this.apiInput.value = multiplayerApiFromLocation(window.location);
     this.lobbyInput.value = currentUrl.searchParams.get("lobby") ?? "";
+    // An invite link carries the session code, so its reader should find the Join button at once.
+    this.panel.open = this.lobbyInput.value !== "" || currentUrl.hash === "#multiplayer-session";
   }
 
   bindEvents() {
+    this.sessionStatus?.addEventListener("click", () => {
+      this.panel.open = true;
+    });
     this.apiInput?.addEventListener("change", () => this.persistConfiguration());
     this.lobbyInput?.addEventListener("change", () => this.persistConfiguration());
     this.hostButton?.addEventListener("click", () => void this.startHost());
@@ -534,8 +545,8 @@ class MultiplayerSessionUi extends EventTarget {
       controller.addEventListener("change", (event) => this.renderSession(event.detail));
       controller.addEventListener("error", (event) => this.renderError(event.detail?.error));
       controller.addEventListener("turn-unavailable", () => {
-        if (this.status.textContent === "Network session active") {
-          this.status.textContent = "Network session active · direct ICE only";
+        if (this.status.textContent === "Connected") {
+          this.status.textContent = "Connected, but some networks may be blocked";
         }
       });
       const lobby = await setup(controller);
@@ -558,7 +569,7 @@ class MultiplayerSessionUi extends EventTarget {
       }
       this.setBusy(false);
       this.renderError(error);
-      this.updateTopbar("Local session");
+      this.updateTopbar(TOPBAR_IDLE);
     }
   }
 
@@ -572,9 +583,9 @@ class MultiplayerSessionUi extends EventTarget {
     this.setBusy(false);
     this.inviteCode.textContent = "—";
     this.copyButton.disabled = true;
-    this.peerStatus.textContent = "No peer links";
-    this.status.textContent = "Local mixer only";
-    this.updateTopbar("Local session");
+    this.peerStatus.textContent = NOBODY_CONNECTED;
+    this.status.textContent = IDLE_STATUS;
+    this.updateTopbar(TOPBAR_IDLE);
     const url = new URL(window.location.href);
     url.searchParams.delete("lobby");
     history.replaceState(null, "", url);
@@ -599,12 +610,12 @@ class MultiplayerSessionUi extends EventTarget {
       this.copyButton.disabled = false;
     }
 
-    const ready = snapshot.readyPeerIds.length;
-    const compatible = snapshot.compatiblePeerIds.length;
-    const relay = snapshot.turnAvailable === true ? " · TURN fallback ready" : snapshot.turnAvailable === false ? " · direct ICE only" : "";
-    this.peerStatus.textContent = `${ready} peer ${ready === 1 ? "link" : "links"} ready · ${compatible} DJ Party ${compatible === 1 ? "peer" : "peers"} verified${relay}`;
-    this.status.textContent = snapshot.state === "connected" ? "Network session active" : `Network: ${snapshot.state}`;
-    this.updateTopbar(snapshot.state === "connected" ? "Network session" : `Network: ${snapshot.state}`);
+    const others = snapshot.compatiblePeerIds.length;
+    this.peerStatus.textContent =
+      others === 0 ? NOBODY_CONNECTED : `${others} other ${others === 1 ? "DJ" : "DJs"} connected`;
+    const status = snapshot.state === "connected" ? "Connected" : `Connection: ${snapshot.state}`;
+    this.status.textContent = status;
+    this.updateTopbar(status);
     this.leaveButton.disabled = false;
   }
 
@@ -620,11 +631,13 @@ class MultiplayerSessionUi extends EventTarget {
     this.hostButton.disabled = busy;
     this.joinButton.disabled = busy;
     this.leaveButton.disabled = !busy;
+    this.panel.querySelector(".multiplayer-live").hidden = !busy;
+    this.sessionStatus?.classList.toggle("is-connected", busy);
   }
 
   renderIdle() {
     this.setBusy(false);
-    this.status.textContent = "Local mixer only";
+    this.status.textContent = IDLE_STATUS;
   }
 
   persistConfiguration() {

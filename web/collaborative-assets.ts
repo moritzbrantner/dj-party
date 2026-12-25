@@ -80,17 +80,12 @@ export class CollaborativeAssetTransferAdapter {
       return;
     }
 
-    const note = panel.querySelector(".multiplayer-note");
-    const markup = `<section id="shared-track-transfer" class="shared-track-transfer" aria-labelledby="shared-track-title">
+    const markup = `<section id="shared-track-transfer" class="shared-track-transfer" aria-labelledby="shared-track-title" hidden>
       <div class="shared-track-heading">
-        <div>
-          <span class="shared-track-kicker">Optional track transfer</span>
-          <strong id="shared-track-title">Share one verified track</strong>
-        </div>
-        <output id="shared-track-status" class="shared-track-status" aria-live="polite">Track transfer inactive</output>
+        <strong id="shared-track-title">Share a track</strong>
+        <output id="shared-track-status" class="shared-track-status" aria-live="polite"></output>
       </div>
       <div id="shared-track-host-controls" class="shared-track-controls" hidden>
-        <span class="shared-track-label">Host consent</span>
         <button class="mini-button" type="button" data-share-deck="a" disabled>Share Deck A</button>
         <button class="mini-button" type="button" data-share-deck="b" disabled>Share Deck B</button>
         <button id="shared-track-stop" class="mini-button" type="button" disabled>Stop sharing</button>
@@ -100,17 +95,11 @@ export class CollaborativeAssetTransferAdapter {
         <button id="shared-track-receive" class="secondary-button" type="button" disabled>Save shared track</button>
       </div>
       <p class="shared-track-note">
-        Sharing never starts automatically. The sender chooses one loaded deck, the receiver chooses whether to save it,
-        and the reusable peer content channel verifies every chunk plus the full SHA-256. Loading the saved track into a
-        deck remains a local action.
+        Nothing is sent until the host offers a track and the other DJ saves it. It then goes straight from browser to
+        browser and appears under “Your tracks”.
       </p>
     </section>`;
-
-    if (note) {
-      note.insertAdjacentHTML("beforebegin", markup);
-    } else {
-      panel.insertAdjacentHTML("beforeend", markup);
-    }
+    panel.insertAdjacentHTML("beforeend", markup);
 
     this.status = document.querySelector("#shared-track-status");
     this.offer = document.querySelector("#shared-track-offer");
@@ -237,9 +226,10 @@ export class CollaborativeAssetTransferAdapter {
     const isGuest = snapshot?.active && snapshot.role === "guest";
     this.hostControls.hidden = !isHost;
     this.guestControls.hidden = !isGuest;
+    document.querySelector<HTMLElement>("#shared-track-transfer")!.hidden = !snapshot?.active;
 
     if (!snapshot?.active) {
-      this.#setStatus("Track transfer inactive");
+      this.#setStatus("");
       return;
     }
 

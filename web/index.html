@@ -3,11 +3,27 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>DJ Party: mix two tracks in your browser</title>
     <meta
       name="description"
-      content="DJ Party is a browser-first DJ mixer with a Rust/WASM core."
+      content="A two-deck DJ mixer that runs in your browser. Load your own audio files or two demo tracks, match the tempo, set cues and loops, and blend with the crossfader."
     />
-    <title>DJ Party</title>
+    <meta name="theme-color" content="#0a0a0c" />
+    <link rel="canonical" href="https://moritzbrantner.github.io/dj-party/" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DJ Party" />
+    <meta property="og:url" content="https://moritzbrantner.github.io/dj-party/" />
+    <meta property="og:title" content="DJ Party: mix two tracks in your browser" />
+    <meta
+      property="og:description"
+      content="Two decks, BPM detection, tempo matching, cues, loops and a crossfader. Your audio files stay on your device."
+    />
+    <meta property="og:image" content="https://moritzbrantner.github.io/dj-party/social-preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The DJ Party mixer with a track on each deck and the crossfader between them" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./analysis.css" />
   </head>
@@ -15,110 +31,169 @@
     <main class="app-shell">
       <header class="topbar">
         <div>
-          <a class="brand" href="./" aria-label="DJ Party home">
-            <span class="brand-mark" aria-hidden="true">◉</span>
-            <span>DJ Party</span>
-          </a>
-          <p class="tagline">Two decks. Local tracks. Rust transport and analysis in the mix.</p>
+          <h1 class="brand-heading">
+            <a class="brand" href="./" aria-label="DJ Party home">
+              <span class="brand-mark" aria-hidden="true">◉</span>
+              <span>DJ Party</span>
+            </a>
+          </h1>
+          <p class="tagline">Mix two tracks in your browser.</p>
         </div>
-        <div class="session-status" aria-label="Session status">
-          <span class="status-dot" aria-hidden="true"></span>
-          Local session
+        <div class="topbar-actions">
+          <a class="topbar-button" href="https://github.com/moritzbrantner/dj-party">GitHub</a>
+          <button id="open-shortcuts" class="topbar-button shortcuts-button" type="button" aria-haspopup="dialog">Shortcuts</button>
+          <a class="topbar-button session-status" href="#multiplayer-session">
+            <span class="status-dot" aria-hidden="true"></span>
+            Mix with others
+          </a>
         </div>
       </header>
 
-      <section class="mixer" aria-label="DJ mixer">
-        <article class="deck deck-a" data-deck="a">
+      <p id="mixer-failure" class="mixer-failure" role="alert" hidden></p>
+
+      <section id="start-hint" class="start-hint" aria-label="Getting started">
+        <p id="start-hint-text">
+          <strong>Load a track into each deck.</strong> Then press Play on both and move the crossfader to blend from
+          one to the other.
+        </p>
+        <button id="load-demo" class="secondary-button" type="button" disabled>Load two demo tracks</button>
+      </section>
+
+      <div class="deck-tabs" role="group" aria-label="Deck shown">
+        <button id="deck-a-tab" class="deck-tab deck-tab-a" type="button" aria-pressed="true" aria-controls="deck-a-drop-zone">
+          <strong>Deck A</strong>
+          <span id="deck-a-tab-state">Starting…</span>
+        </button>
+        <button id="deck-b-tab" class="deck-tab deck-tab-b" type="button" aria-pressed="false" aria-controls="deck-b-drop-zone">
+          <strong>Deck B</strong>
+          <span id="deck-b-tab-state">Starting…</span>
+        </button>
+      </div>
+
+      <section class="mixer" aria-label="DJ mixer" data-shown-deck="a">
+        <article class="deck deck-a" id="deck-a-drop-zone" data-deck="a" data-state="starting" aria-label="Deck A">
           <div class="deck-heading">
-            <span class="deck-label">Deck A</span>
-            <output id="deck-a-state" class="deck-state">Empty</output>
+            <div id="deck-a-platter" class="platter" aria-hidden="true">
+              <div class="platter-ring"></div>
+              <div class="platter-label">A</div>
+            </div>
+            <div class="track-info">
+              <span class="deck-label">Deck A</span>
+              <h2 id="deck-a-title" class="track-title">No track loaded</h2>
+            </div>
+            <output id="deck-a-state" class="deck-state">Starting…</output>
           </div>
 
-          <div class="track-loader" id="deck-a-drop-zone">
-            <input id="deck-a-file" class="file-input" type="file" accept="audio/*,.mp3" />
+          <div class="track-loader">
+            <input id="deck-a-file" class="file-input" type="file" accept="audio/*,.mp3" aria-label="Load a track into Deck A" disabled />
             <label class="file-label" for="deck-a-file">
               <span class="file-icon" aria-hidden="true">＋</span>
-              <span>
-                <strong>Load a track</strong>
-                <small>Choose or drop an MP3/audio file</small>
+              <span class="loader-empty-text">
+                <strong>Load a track into Deck A</strong>
+                <small>Choose a file, or drop one anywhere on this deck. MP3, WAV, FLAC, OGG, M4A.</small>
               </span>
+              <span class="loader-loaded-text">Load another track</span>
             </label>
           </div>
+          <p id="deck-a-message" class="deck-message" role="alert" hidden></p>
 
-          <div class="track-info">
-            <p class="track-eyebrow">Now loaded</p>
-            <h2 id="deck-a-title" class="track-title">No track selected</h2>
-            <div class="time-row">
-              <span id="deck-a-current">0:00</span>
-              <span id="deck-a-duration">0:00</span>
+          <div class="deck-readout">
+            <div>
+              <span class="readout-label">Position</span>
+              <span class="readout-value"
+                ><span id="deck-a-current">0:00</span><small> / <span id="deck-a-duration">0:00</span></small></span
+              >
             </div>
-            <input
-              id="deck-a-seek"
-              class="seek"
-              type="range"
-              min="0"
-              max="1000"
-              value="0"
-              aria-label="Deck A track position"
-              disabled
-            />
-          </div>
-
-          <div class="analysis-line" aria-live="polite">
-            <span class="tempo-readout"><strong id="deck-a-bpm">—</strong> BPM</span>
-            <span id="deck-a-analysis-status">Load a track to analyze</span>
+            <div>
+              <span class="readout-label">Tempo now</span>
+              <span id="deck-a-effective-bpm" class="readout-value effective-bpm">— BPM</span>
+            </div>
+            <div>
+              <span class="readout-label">Count</span>
+              <span id="deck-a-beat-position" class="readout-value beat-position">—</span>
+            </div>
           </div>
           <div class="waveform-wrap">
             <canvas
               id="deck-a-waveform"
               class="waveform"
               width="720"
-              height="124"
-              aria-label="Deck A waveform, beat grid, loop, cue points, and playhead"
+              height="96"
+              role="img"
+              aria-label="Deck A waveform with beats, loop, cue points and playback position. Click to jump."
             ></canvas>
+            <div id="deck-a-busy" class="waveform-busy" role="status" hidden></div>
           </div>
-          <div class="cue-row">
-            <span class="cue-readout">Cue <output id="deck-a-cue-time">—</output></span>
-            <div class="cue-actions">
-              <button id="deck-a-set-cue" class="mini-button" type="button" disabled>Set cue</button>
-              <button id="deck-a-cue" class="mini-button cue-button" type="button" disabled>Cue</button>
-            </div>
+          <input
+            id="deck-a-seek"
+            class="seek"
+            type="range"
+            min="0"
+            max="1000"
+            value="0"
+            aria-label="Deck A track position"
+            disabled
+          />
+          <div class="analysis-line">
+            <span class="tempo-readout">Track tempo <strong id="deck-a-bpm">—</strong> BPM</span>
+            <span id="deck-a-analysis-status" aria-live="polite"></span>
           </div>
 
-          <section class="timing-panel" aria-label="Deck A timing controls">
+          <div class="transport">
+            <button id="deck-a-restart" class="secondary-button" type="button" title="Back to the start of the track" disabled>
+              ↶ Start
+            </button>
+            <button id="deck-a-set-cue" class="secondary-button" type="button" title="Remember this position as the cue point" disabled>
+              Set cue
+            </button>
+            <button id="deck-a-cue" class="secondary-button cue-button" type="button" title="Jump to the cue point" disabled>
+              Cue <span id="deck-a-cue-time" class="cue-time">—</span>
+            </button>
+            <button id="deck-a-play" class="play-button" type="button" disabled>▶ Play</button>
+          </div>
+
+          <section class="timing-panel" aria-label="Deck A tempo, cues and loops">
             <div class="tempo-control">
               <div class="timing-heading">
-                <span>Tempo</span>
+                <label for="deck-a-tempo">Tempo</label>
                 <output id="deck-a-tempo-value">0.0%</output>
+                <button id="deck-a-tempo-reset" class="mini-button" type="button" disabled>Reset</button>
               </div>
-              <input
-                id="deck-a-tempo"
-                class="tempo-slider"
-                type="range"
-                min="-16"
-                max="16"
-                step="0.1"
-                value="0"
-                aria-label="Deck A tempo adjustment"
-              />
+              <input id="deck-a-tempo" class="tempo-slider" type="range" min="-16" max="16" step="0.1" value="0" disabled />
               <div class="tempo-scale" aria-hidden="true"><span>−16%</span><span>0</span><span>+16%</span></div>
             </div>
             <div class="timing-actions">
-              <label class="key-lock-control" for="deck-a-key-lock">
-                <input id="deck-a-key-lock" type="checkbox" checked />
+              <button
+                id="deck-a-sync"
+                class="mini-button sync-button"
+                type="button"
+                title="Set Deck A to the tempo of Deck B"
+                aria-pressed="false"
+                disabled
+              >
+                Match BPM to B
+              </button>
+              <button
+                id="deck-a-phase-sync"
+                class="mini-button phase-sync-button"
+                type="button"
+                title="Match the tempo and move Deck A slightly so its beats fall on the beats of Deck B"
+                aria-pressed="false"
+                disabled
+              >
+                Align beats to B
+              </button>
+              <label class="key-lock-control" for="deck-a-key-lock" title="Keep the pitch when the tempo changes">
+                <input id="deck-a-key-lock" type="checkbox" checked disabled />
                 <span>Key lock</span>
               </label>
-              <output id="deck-a-effective-bpm" class="effective-bpm">— BPM</output>
-              <button id="deck-a-sync" class="mini-button sync-button" type="button" disabled>BPM Sync</button>
-              <button id="deck-a-phase-sync" class="mini-button phase-sync-button" type="button" disabled>Phase Sync</button>
             </div>
-            <div class="timing-status" id="deck-a-timing-status" aria-live="polite">Waiting for BPM analysis</div>
-            <output id="deck-a-beat-position" class="beat-position" aria-live="polite">Bar — · Beat — · Phase —</output>
+            <div class="timing-status" id="deck-a-timing-status" aria-live="polite"></div>
 
             <div class="hot-cue-control performance-control">
               <div class="timing-heading">
                 <span>Hot cues</span>
-                <output id="deck-a-hot-cue-status">Beat grid required</output>
+                <output id="deck-a-hot-cue-status">Load a track first</output>
               </div>
               <div id="deck-a-hot-cue-controls" class="hot-cue-buttons" role="group" aria-label="Deck A hot cues">
                 <button class="mini-button hot-cue-button" type="button" data-hot-cue="1" disabled>1</button>
@@ -131,10 +206,10 @@
 
             <div class="loop-control">
               <div class="timing-heading">
-                <span>Beat loop</span>
-                <output id="deck-a-loop-status">Beat grid required</output>
+                <span>Loop, in beats</span>
+                <output id="deck-a-loop-status">Load a track first</output>
               </div>
-              <div id="deck-a-loop-controls" class="loop-buttons" role="group" aria-label="Deck A beat loop length">
+              <div id="deck-a-loop-controls" class="loop-buttons" role="group" aria-label="Deck A loop length in beats">
                 <button class="mini-button" type="button" data-loop-beats="1" disabled>1</button>
                 <button class="mini-button" type="button" data-loop-beats="2" disabled>2</button>
                 <button class="mini-button" type="button" data-loop-beats="4" disabled>4</button>
@@ -145,10 +220,10 @@
 
             <div class="beat-jump-control performance-control">
               <div class="timing-heading">
-                <span>Beat jump</span>
-                <output id="deck-a-beat-jump-status">Beat grid required</output>
+                <span>Jump, in beats</span>
+                <output id="deck-a-beat-jump-status">Load a track first</output>
               </div>
-              <div id="deck-a-beat-jump-controls" class="beat-jump-buttons" role="group" aria-label="Deck A beat jumps">
+              <div id="deck-a-beat-jump-controls" class="beat-jump-buttons" role="group" aria-label="Deck A jump in beats">
                 <button class="mini-button" type="button" data-beat-jump="-8" disabled>−8</button>
                 <button class="mini-button" type="button" data-beat-jump="-4" disabled>−4</button>
                 <button class="mini-button" type="button" data-beat-jump="4" disabled>+4</button>
@@ -156,160 +231,181 @@
               </div>
             </div>
           </section>
-
-          <div class="platter-wrap" aria-hidden="true">
-            <div id="deck-a-platter" class="platter">
-              <div class="platter-ring"></div>
-              <div class="platter-label">A</div>
-            </div>
-          </div>
-
-          <div class="transport">
-            <button id="deck-a-restart" class="secondary-button" type="button" disabled>
-              ↶ Start
-            </button>
-            <button id="deck-a-play" class="play-button" type="button" disabled>
-              ▶ Play
-            </button>
-          </div>
-
-          <label class="level-control" for="deck-a-level">
-            <span>Deck level</span>
-            <output id="deck-a-level-value">100%</output>
-            <input id="deck-a-level" type="range" min="0" max="100" value="100" />
-          </label>
         </article>
 
-        <section class="mixer-center" aria-label="Mixer controls">
-          <div class="master-heading">
-            <span class="eyebrow">Master</span>
-            <strong>Crossfader</strong>
-          </div>
-
-          <div class="crossfader-readout" aria-hidden="true">
-            <span>A</span>
-            <span>Mix</span>
-            <span>B</span>
-          </div>
-          <input
-            id="crossfader"
-            class="crossfader"
-            type="range"
-            min="-100"
-            max="100"
-            value="0"
-            aria-label="Crossfader"
-          />
-          <output id="crossfader-value" class="mix-value">Center</output>
-
-          <div class="signal-panel" aria-label="Current Rust mixer gains">
-            <div>
-              <span>Gain A</span>
-              <strong id="gain-a">0.707</strong>
+        <section class="mixer-center" aria-label="Crossfader and volume">
+          <div class="mix-dock">
+            <button id="dock-play-a" class="dock-play dock-play-a" type="button" aria-label="Play Deck A" disabled>▶ A</button>
+            <div class="crossfader-block">
+              <div class="crossfader-readout">
+                <span aria-hidden="true">A</span>
+                <label for="crossfader">Crossfader</label>
+                <span aria-hidden="true">B</span>
+              </div>
+              <input
+                id="crossfader"
+                class="crossfader"
+                type="range"
+                min="-100"
+                max="100"
+                value="0"
+                aria-describedby="crossfader-value"
+                title="Double-click to center"
+              />
+              <output id="crossfader-value" class="mix-value">Center: both decks</output>
             </div>
-            <div>
-              <span>Gain B</span>
-              <strong id="gain-b">0.707</strong>
+            <button id="dock-play-b" class="dock-play dock-play-b" type="button" aria-label="Play Deck B" disabled>▶ B</button>
+          </div>
+
+          <div class="channel channel-a">
+            <label class="level-control" for="deck-a-level">
+              <span>Volume A</span>
+              <output id="deck-a-level-value">100%</output>
+              <input id="deck-a-level" type="range" min="0" max="100" value="100" />
+            </label>
+            <div class="channel-output">
+              <span class="channel-bar" aria-hidden="true"><span id="gain-a-bar"></span></span>
+              <span id="gain-a">In the mix</span>
+            </div>
+          </div>
+          <div class="channel channel-b">
+            <label class="level-control" for="deck-b-level">
+              <span>Volume B</span>
+              <output id="deck-b-level-value">100%</output>
+              <input id="deck-b-level" type="range" min="0" max="100" value="100" />
+            </label>
+            <div class="channel-output">
+              <span class="channel-bar" aria-hidden="true"><span id="gain-b-bar"></span></span>
+              <span id="gain-b">In the mix</span>
             </div>
           </div>
 
-          <p class="engine-note">
-            Rust/WASM owns equal-power mixing, tempo and phase-sync planning, cue quantization, beat jumps,
-            beat-loop boundaries, and rhythm analysis. The browser applies Web Audio playback and key-lock behavior.
-          </p>
+          <p id="tempo-match" class="tempo-match" role="status">Load two tracks to compare their tempo.</p>
         </section>
 
-        <article class="deck deck-b" data-deck="b">
+        <article class="deck deck-b" id="deck-b-drop-zone" data-deck="b" data-state="starting" aria-label="Deck B">
           <div class="deck-heading">
-            <span class="deck-label">Deck B</span>
-            <output id="deck-b-state" class="deck-state">Empty</output>
+            <div id="deck-b-platter" class="platter" aria-hidden="true">
+              <div class="platter-ring"></div>
+              <div class="platter-label">B</div>
+            </div>
+            <div class="track-info">
+              <span class="deck-label">Deck B</span>
+              <h2 id="deck-b-title" class="track-title">No track loaded</h2>
+            </div>
+            <output id="deck-b-state" class="deck-state">Starting…</output>
           </div>
 
-          <div class="track-loader" id="deck-b-drop-zone">
-            <input id="deck-b-file" class="file-input" type="file" accept="audio/*,.mp3" />
+          <div class="track-loader">
+            <input id="deck-b-file" class="file-input" type="file" accept="audio/*,.mp3" aria-label="Load a track into Deck B" disabled />
             <label class="file-label" for="deck-b-file">
               <span class="file-icon" aria-hidden="true">＋</span>
-              <span>
-                <strong>Load a track</strong>
-                <small>Choose or drop an MP3/audio file</small>
+              <span class="loader-empty-text">
+                <strong>Load a track into Deck B</strong>
+                <small>Choose a file, or drop one anywhere on this deck. MP3, WAV, FLAC, OGG, M4A.</small>
               </span>
+              <span class="loader-loaded-text">Load another track</span>
             </label>
           </div>
+          <p id="deck-b-message" class="deck-message" role="alert" hidden></p>
 
-          <div class="track-info">
-            <p class="track-eyebrow">Now loaded</p>
-            <h2 id="deck-b-title" class="track-title">No track selected</h2>
-            <div class="time-row">
-              <span id="deck-b-current">0:00</span>
-              <span id="deck-b-duration">0:00</span>
+          <div class="deck-readout">
+            <div>
+              <span class="readout-label">Position</span>
+              <span class="readout-value"
+                ><span id="deck-b-current">0:00</span><small> / <span id="deck-b-duration">0:00</span></small></span
+              >
             </div>
-            <input
-              id="deck-b-seek"
-              class="seek"
-              type="range"
-              min="0"
-              max="1000"
-              value="0"
-              aria-label="Deck B track position"
-              disabled
-            />
-          </div>
-
-          <div class="analysis-line" aria-live="polite">
-            <span class="tempo-readout"><strong id="deck-b-bpm">—</strong> BPM</span>
-            <span id="deck-b-analysis-status">Load a track to analyze</span>
+            <div>
+              <span class="readout-label">Tempo now</span>
+              <span id="deck-b-effective-bpm" class="readout-value effective-bpm">— BPM</span>
+            </div>
+            <div>
+              <span class="readout-label">Count</span>
+              <span id="deck-b-beat-position" class="readout-value beat-position">—</span>
+            </div>
           </div>
           <div class="waveform-wrap">
             <canvas
               id="deck-b-waveform"
               class="waveform"
               width="720"
-              height="124"
-              aria-label="Deck B waveform, beat grid, loop, cue points, and playhead"
+              height="96"
+              role="img"
+              aria-label="Deck B waveform with beats, loop, cue points and playback position. Click to jump."
             ></canvas>
+            <div id="deck-b-busy" class="waveform-busy" role="status" hidden></div>
           </div>
-          <div class="cue-row">
-            <span class="cue-readout">Cue <output id="deck-b-cue-time">—</output></span>
-            <div class="cue-actions">
-              <button id="deck-b-set-cue" class="mini-button" type="button" disabled>Set cue</button>
-              <button id="deck-b-cue" class="mini-button cue-button" type="button" disabled>Cue</button>
-            </div>
+          <input
+            id="deck-b-seek"
+            class="seek"
+            type="range"
+            min="0"
+            max="1000"
+            value="0"
+            aria-label="Deck B track position"
+            disabled
+          />
+          <div class="analysis-line">
+            <span class="tempo-readout">Track tempo <strong id="deck-b-bpm">—</strong> BPM</span>
+            <span id="deck-b-analysis-status" aria-live="polite"></span>
           </div>
 
-          <section class="timing-panel" aria-label="Deck B timing controls">
+          <div class="transport">
+            <button id="deck-b-restart" class="secondary-button" type="button" title="Back to the start of the track" disabled>
+              ↶ Start
+            </button>
+            <button id="deck-b-set-cue" class="secondary-button" type="button" title="Remember this position as the cue point" disabled>
+              Set cue
+            </button>
+            <button id="deck-b-cue" class="secondary-button cue-button" type="button" title="Jump to the cue point" disabled>
+              Cue <span id="deck-b-cue-time" class="cue-time">—</span>
+            </button>
+            <button id="deck-b-play" class="play-button" type="button" disabled>▶ Play</button>
+          </div>
+
+          <section class="timing-panel" aria-label="Deck B tempo, cues and loops">
             <div class="tempo-control">
               <div class="timing-heading">
-                <span>Tempo</span>
+                <label for="deck-b-tempo">Tempo</label>
                 <output id="deck-b-tempo-value">0.0%</output>
+                <button id="deck-b-tempo-reset" class="mini-button" type="button" disabled>Reset</button>
               </div>
-              <input
-                id="deck-b-tempo"
-                class="tempo-slider"
-                type="range"
-                min="-16"
-                max="16"
-                step="0.1"
-                value="0"
-                aria-label="Deck B tempo adjustment"
-              />
+              <input id="deck-b-tempo" class="tempo-slider" type="range" min="-16" max="16" step="0.1" value="0" disabled />
               <div class="tempo-scale" aria-hidden="true"><span>−16%</span><span>0</span><span>+16%</span></div>
             </div>
             <div class="timing-actions">
-              <label class="key-lock-control" for="deck-b-key-lock">
-                <input id="deck-b-key-lock" type="checkbox" checked />
+              <button
+                id="deck-b-sync"
+                class="mini-button sync-button"
+                type="button"
+                title="Set Deck B to the tempo of Deck A"
+                aria-pressed="false"
+                disabled
+              >
+                Match BPM to A
+              </button>
+              <button
+                id="deck-b-phase-sync"
+                class="mini-button phase-sync-button"
+                type="button"
+                title="Match the tempo and move Deck B slightly so its beats fall on the beats of Deck A"
+                aria-pressed="false"
+                disabled
+              >
+                Align beats to A
+              </button>
+              <label class="key-lock-control" for="deck-b-key-lock" title="Keep the pitch when the tempo changes">
+                <input id="deck-b-key-lock" type="checkbox" checked disabled />
                 <span>Key lock</span>
               </label>
-              <output id="deck-b-effective-bpm" class="effective-bpm">— BPM</output>
-              <button id="deck-b-sync" class="mini-button sync-button" type="button" disabled>BPM Sync</button>
-              <button id="deck-b-phase-sync" class="mini-button phase-sync-button" type="button" disabled>Phase Sync</button>
             </div>
-            <div class="timing-status" id="deck-b-timing-status" aria-live="polite">Waiting for BPM analysis</div>
-            <output id="deck-b-beat-position" class="beat-position" aria-live="polite">Bar — · Beat — · Phase —</output>
+            <div class="timing-status" id="deck-b-timing-status" aria-live="polite"></div>
 
             <div class="hot-cue-control performance-control">
               <div class="timing-heading">
                 <span>Hot cues</span>
-                <output id="deck-b-hot-cue-status">Beat grid required</output>
+                <output id="deck-b-hot-cue-status">Load a track first</output>
               </div>
               <div id="deck-b-hot-cue-controls" class="hot-cue-buttons" role="group" aria-label="Deck B hot cues">
                 <button class="mini-button hot-cue-button" type="button" data-hot-cue="1" disabled>1</button>
@@ -322,10 +418,10 @@
 
             <div class="loop-control">
               <div class="timing-heading">
-                <span>Beat loop</span>
-                <output id="deck-b-loop-status">Beat grid required</output>
+                <span>Loop, in beats</span>
+                <output id="deck-b-loop-status">Load a track first</output>
               </div>
-              <div id="deck-b-loop-controls" class="loop-buttons" role="group" aria-label="Deck B beat loop length">
+              <div id="deck-b-loop-controls" class="loop-buttons" role="group" aria-label="Deck B loop length in beats">
                 <button class="mini-button" type="button" data-loop-beats="1" disabled>1</button>
                 <button class="mini-button" type="button" data-loop-beats="2" disabled>2</button>
                 <button class="mini-button" type="button" data-loop-beats="4" disabled>4</button>
@@ -336,10 +432,10 @@
 
             <div class="beat-jump-control performance-control">
               <div class="timing-heading">
-                <span>Beat jump</span>
-                <output id="deck-b-beat-jump-status">Beat grid required</output>
+                <span>Jump, in beats</span>
+                <output id="deck-b-beat-jump-status">Load a track first</output>
               </div>
-              <div id="deck-b-beat-jump-controls" class="beat-jump-buttons" role="group" aria-label="Deck B beat jumps">
+              <div id="deck-b-beat-jump-controls" class="beat-jump-buttons" role="group" aria-label="Deck B jump in beats">
                 <button class="mini-button" type="button" data-beat-jump="-8" disabled>−8</button>
                 <button class="mini-button" type="button" data-beat-jump="-4" disabled>−4</button>
                 <button class="mini-button" type="button" data-beat-jump="4" disabled>+4</button>
@@ -347,38 +443,25 @@
               </div>
             </div>
           </section>
-
-          <div class="platter-wrap" aria-hidden="true">
-            <div id="deck-b-platter" class="platter">
-              <div class="platter-ring"></div>
-              <div class="platter-label">B</div>
-            </div>
-          </div>
-
-          <div class="transport">
-            <button id="deck-b-restart" class="secondary-button" type="button" disabled>
-              ↶ Start
-            </button>
-            <button id="deck-b-play" class="play-button" type="button" disabled>
-              ▶ Play
-            </button>
-          </div>
-
-          <label class="level-control" for="deck-b-level">
-            <span>Deck level</span>
-            <output id="deck-b-level-value">100%</output>
-            <input id="deck-b-level" type="range" min="0" max="100" value="100" />
-          </label>
         </article>
       </section>
 
       <footer class="footer">
-        <p>Tracks stay local unless you explicitly offer one to a verified peer; received bytes are hash-verified before they can be saved locally.</p>
-        <p>Collaborative mixer and playback sessions use multiplayer-setup-service for peer setup while DJ Party keeps application authority in the browser.</p>
+        <p>Your tracks stay on this device unless you share one with another DJ.</p>
+        <details>
+          <summary>About DJ Party</summary>
+          <p>
+            DJ Party finds the tempo and beats of each track and works out tempo matching, loops, cues and the crossfader
+            curve in Rust, compiled to WebAssembly. The browser plays the sound and keeps the pitch steady when key lock is
+            on. Nothing is uploaded: the collection is stored in this browser. The demo tracks are generated on your
+            device when you load them. The code and documentation are in the
+            <a href="https://github.com/moritzbrantner/dj-party">GitHub repository</a>.
+          </p>
+        </details>
       </footer>
     </main>
 
-    <noscript>DJ Party needs JavaScript to connect the browser audio layer to the Rust/WASM mixer.</noscript>
+    <noscript>DJ Party needs JavaScript to play and mix audio. Turn it on for this page and reload.</noscript>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

@@ -1,10 +1,3 @@
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.settings-button,
 .settings-close,
 .settings-reset {
   border: 1px solid var(--line);
@@ -13,15 +6,6 @@
   cursor: pointer;
 }
 
-.settings-button {
-  min-height: 36px;
-  border-radius: 999px;
-  padding: 8px 13px;
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-
-.settings-button:hover,
 .settings-close:hover,
 .settings-reset:hover {
   border-color: color-mix(in srgb, var(--line), var(--text) 35%);
@@ -63,18 +47,10 @@
   letter-spacing: -0.03em;
 }
 
-.settings-eyebrow {
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-weight: 750;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
 .settings-close {
   display: grid;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   place-items: center;
   border-radius: 50%;
   font-size: 1.35rem;
@@ -168,14 +144,24 @@
 }
 
 html[data-color-scheme="light"] {
-  background: #f4f5f7;
-  color: #18181b;
+  --page: #f4f5f7;
   --panel: #ffffff;
   --panel-raised: #f4f4f6;
   --panel-soft: #e8e8ed;
-  --line: #c8c8d0;
-  --muted: #62626d;
+  --inset: #f5f5f8;
+  --control: #ffffff;
+  --control-hover: #ececf1;
+  --control-line: #a9a9b6;
+  --screen: #f0f1f5;
+  --line: #d3d3db;
+  --muted: #5b5b66;
   --text: #18181b;
+  --strong: #18181b;
+  --on-strong: #ffffff;
+  --accent-a: #06698f;
+  --accent-b: #b81f66;
+  --accent-mix: #466900;
+  --warning: #9a4d00;
   --focus: #111114;
 }
 
@@ -183,41 +169,7 @@ html[data-color-scheme="light"] body {
   background:
     radial-gradient(circle at 18% 8%, rgb(88 160 220 / 10%), transparent 32rem),
     radial-gradient(circle at 82% 8%, rgb(220 105 150 / 9%), transparent 32rem),
-    #f4f5f7;
-}
-
-html[data-color-scheme="light"] .mixer {
-  background: #f1f1f4;
-  box-shadow: 0 26px 80px rgb(35 35 45 / 15%);
-}
-
-html[data-color-scheme="light"] .deck {
-  background: rgb(255 255 255 / 94%);
-}
-
-html[data-color-scheme="light"] .mixer-center {
-  background: linear-gradient(180deg, rgb(0 0 0 / 2%), transparent 30%), #ececf0;
-}
-
-html[data-color-scheme="light"] .file-label,
-html[data-color-scheme="light"] .signal-panel > div,
-html[data-color-scheme="light"] .secondary-button,
-html[data-color-scheme="light"] .session-status,
-html[data-color-scheme="light"] .mix-value {
-  background: #f2f2f5;
-  color: #25252a;
-}
-
-html[data-color-scheme="light"] .file-icon,
-html[data-color-scheme="light"] .platter-ring {
-  background: #e4e4e9;
-  color: #25252a;
-}
-
-html[data-color-scheme="light"] .platter {
-  background:
-    repeating-radial-gradient(circle at center, transparent 0 7px, rgb(0 0 0 / 3%) 8px 9px),
-    #f0f0f3;
+    var(--page);
 }
 
 html[data-contrast="high"] {
@@ -256,7 +208,27 @@ html[data-color-vision="achromatopsia"] {
   --accent-mix: #d4d4d4;
 }
 
-html[data-night-mode="true"] .app-shell {
+/* The same assistance palettes, dark enough to read on the light surfaces. */
+html[data-color-scheme="light"]:is([data-color-vision="protanopia"], [data-color-vision="deuteranopia"]) {
+  --accent-a: #0b62b5;
+  --accent-b: #7d5c00;
+  --accent-mix: #0b6a8c;
+}
+
+html[data-color-scheme="light"][data-color-vision="tritanopia"] {
+  --accent-a: #0b6e63;
+  --accent-b: #b5272a;
+  --accent-mix: #845300;
+}
+
+html[data-color-scheme="light"][data-color-vision="achromatopsia"] {
+  --accent-a: #18181b;
+  --accent-b: #6a6a6a;
+  --accent-mix: #3f3f3f;
+}
+
+/* On the root element, because a filter further down would unpin the phone's bottom bar. */
+html[data-night-mode="true"] {
   filter: saturate(0.86) brightness(0.86);
 }
 
@@ -270,11 +242,6 @@ html[data-reduce-motion="true"] *::after {
 }
 
 @media (max-width: 720px) {
-  .topbar-actions {
-    align-items: flex-end;
-    flex-direction: column;
-  }
-
   .settings-field {
     grid-template-columns: 1fr;
   }

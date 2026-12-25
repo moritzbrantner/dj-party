@@ -1,41 +1,28 @@
 .shared-track-transfer {
   display: grid;
-  gap: 0.75rem;
-  padding: 0.9rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: 0.9rem;
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  gap: 12px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
 }
 
 .shared-track-heading,
 .shared-track-controls {
   display: flex;
-  align-items: center;
-  gap: 0.65rem;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
 }
 
 .shared-track-heading {
   justify-content: space-between;
 }
 
-.shared-track-heading > div {
-  display: grid;
-  gap: 0.15rem;
-}
-
-.shared-track-kicker,
-.shared-track-label {
-  color: var(--muted);
-  font-size: 0.72rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
 .shared-track-status,
-.shared-track-offer {
+.shared-track-offer,
+.shared-track-note {
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.84rem;
 }
 
 .shared-track-offer {
@@ -44,11 +31,14 @@
   overflow-wrap: anywhere;
 }
 
+.shared-track-controls > button {
+  padding-inline: 14px;
+}
+
 .shared-track-note {
+  max-width: 78ch;
   margin: 0;
-  color: var(--muted);
-  font-size: 0.78rem;
-  line-height: 1.45;
+  line-height: 1.5;
 }
 
 @media (max-width: 720px) {

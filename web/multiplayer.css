@@ -1,13 +1,16 @@
 .multiplayer-session {
-  margin: 0 0 1rem;
-  padding: 0.9rem 1rem;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(7, 12, 22, 0.34);
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--panel);
+  padding: 0 22px;
+}
+
+.multiplayer-session[open] {
+  padding-bottom: 20px;
 }
 
 .multiplayer-heading,
-.multiplayer-controls,
 .multiplayer-live,
 .multiplayer-invite {
   display: flex;
@@ -16,58 +19,60 @@
 
 .multiplayer-heading {
   justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 0.75rem;
+  gap: 16px;
+  padding: 18px 0;
+  cursor: pointer;
 }
 
-.multiplayer-heading strong,
-.multiplayer-kicker {
-  display: block;
+.multiplayer-heading strong::before {
+  display: inline-block;
+  margin-right: 10px;
+  content: "▸" / "";
 }
 
-.multiplayer-kicker {
-  margin-bottom: 0.12rem;
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  opacity: 0.6;
+.multiplayer-session[open] .multiplayer-heading strong::before {
+  transform: rotate(90deg);
+}
+
+.multiplayer-heading::-webkit-details-marker {
+  display: none;
 }
 
 .multiplayer-status,
 .multiplayer-peer-status {
-  font-size: 0.76rem;
-  opacity: 0.72;
-}
-
-.multiplayer-controls,
-.multiplayer-live {
-  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 0.84rem;
 }
 
 .multiplayer-controls {
-  gap: 0.6rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+
+.multiplayer-controls button {
+  min-height: 44px;
+  padding: 0 16px;
 }
 
 .multiplayer-field {
   display: grid;
-  gap: 0.25rem;
+  gap: 5px;
   min-width: 0;
-  font-size: 0.7rem;
-  opacity: 0.9;
-}
-
-.multiplayer-field > span {
-  opacity: 0.65;
+  color: var(--muted);
+  font-size: 0.8rem;
 }
 
 .multiplayer-field input {
-  min-height: 2.15rem;
-  padding: 0.4rem 0.55rem;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 0.45rem;
-  color: inherit;
-  background: rgba(0, 0, 0, 0.22);
-  font: inherit;
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--control-line);
+  border-radius: 9px;
+  background: var(--control);
+  padding: 7px 10px;
+  color: var(--text);
+  font-size: 1rem;
 }
 
 .multiplayer-api-field {
@@ -83,38 +88,39 @@
 }
 
 .multiplayer-live {
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 0.7rem 1rem;
-  margin-top: 0.75rem;
+  gap: 10px 16px;
+  margin-top: 14px;
 }
 
 .multiplayer-invite {
-  gap: 0.55rem;
+  gap: 10px;
   min-width: 0;
-  font-size: 0.76rem;
-}
-
-.multiplayer-invite > span {
-  opacity: 0.58;
+  font-size: 0.84rem;
 }
 
 .multiplayer-invite output {
   max-width: 18rem;
   overflow: hidden;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .multiplayer-note {
-  margin: 0.65rem 0 0;
-  font-size: 0.7rem;
-  line-height: 1.4;
-  opacity: 0.56;
+  max-width: 78ch;
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.5;
 }
 
 @media (max-width: 720px) {
-  .multiplayer-heading,
+  .multiplayer-session {
+    padding-inline: 14px;
+  }
+
   .multiplayer-live {
     align-items: flex-start;
     flex-direction: column;

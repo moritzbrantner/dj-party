@@ -1,7 +1,17 @@
 import { AudioOutputRouter, outputDeviceLabel } from "./output-routing.js";
+import {
+  deckHasTrack,
+  enableDeckLoading,
+  renderDeckMessage,
+  renderDeckState,
+  showDeck,
+  showMixerFailure,
+} from "./desk.js";
 import { DeckEffects, installDeckEffectsUi } from "./effects.js";
+import { isSupportedAudioFile } from "./library.js";
 import { applyMediaPlayState, seekSettled, subscribeMediaTransport } from "./media-transport.js";
 import { PerformanceControls } from "./performance.js";
+import { sharedSession } from "./shared-session.js";
 import init, {
   CuePoint,
   Mixer,
@@ -14,6 +24,13 @@ import init, {
 } from "./pkg/dj_party.js";
 
 const SHARED_LOOP_TOLERANCE_SECONDS = 0.02;
+const LONG_TRACK_SECONDS = 15 * 60;
+const SOUND_BLOCKED_NOTICE_MS = 1_000;
+const SOUND_BLOCKED_MESSAGE = "The browser is holding back the sound. Press Play to allow it.";
+const SAME_TEMPO_BPM = 0.05;
+// Two limits, so the "beats aligned" light does not flicker around one value.
+const ALIGNED_BELOW_BEATS = 0.08;
+const ALIGNMENT_LOST_ABOVE_BEATS = 0.14;
 
 const state = {
   audioContext: null,
@@ -29,6 +46,7 @@ const state = {
   decks: new Map(),
   analysisWorker: null,
   nextAnalysisRequestId: 0,
+  beatsAligned: false,
 };
 
 class Deck {
@@ -45,7 +63,8 @@ class Deck {
   declare cueGainNode: any;
   declare cueTime: any;
   declare current: any;
-  declare deckState: any;
+  declare analyzing: boolean;
+  declare busy: any;
   declare downbeats: any;
   declare dropZone: any;
   declare duration: any;
@@ -77,6 +96,7 @@ class Deck {
   declare sourceNode: any;
   declare syncButton: any;
   declare tempo: any;
+  declare tempoReset: any;
   declare tempoValue: any;
   declare timingStatus: any;
   declare title: any;
@@ -94,6 +114,7 @@ class Deck {
     this.cueGainNode = null;
     this.objectUrl = null;
     this.analysisRequestId = 0;
+    this.analyzing = false;
     this.waveformData = null;
     this.beats = new Float64Array();
     this.downbeats = new Float64Array();
@@ -117,12 +138,13 @@ class Deck {
     this.monitorCueButton = document.querySelector(`#deck-${id}-monitor-cue`);
     this.level = document.querySelector(`#deck-${id}-level`);
     this.levelValue = document.querySelector(`#deck-${id}-level-value`);
-    this.deckState = document.querySelector(`#deck-${id}-state`);
+    this.busy = document.querySelector(`#deck-${id}-busy`);
     this.platter = document.querySelector(`#deck-${id}-platter`);
     this.waveform = document.querySelector(`#deck-${id}-waveform`);
     this.bpm = document.querySelector(`#deck-${id}-bpm`);
     this.analysisStatus = document.querySelector(`#deck-${id}-analysis-status`);
     this.tempo = document.querySelector(`#deck-${id}-tempo`);
+    this.tempoReset = document.querySelector(`#deck-${id}-tempo-reset`);
     this.tempoValue = document.querySelector(`#deck-${id}-tempo-value`);
     this.effectiveBpm = document.querySelector(`#deck-${id}-effective-bpm`);
     this.keyLock = document.querySelector(`#deck-${id}-key-lock`);
@@ -145,6 +167,34 @@ class Deck {
     this.drawWaveform();
     this.updateTimingReadout();
     this.updateLoopAvailability();
+    this.setState("empty");
+  }
+
+  setState(deckState) {
+    renderDeckState(this.id, deckState);
+    this.refreshToneControls();
+  }
+
+  // Another DJ may steer this deck in a shared session, so its controls then work without a local track.
+  refreshToneControls() {
+    const usable = deckHasTrack(this.id) || sharedSession.snapshot().active;
+    for (const control of [this.tempo, this.keyLock, this.tempoReset]) {
+      control.disabled = !usable;
+    }
+    this.effects.setEnabled(usable);
+  }
+
+  setBusy(message) {
+    this.analyzing = message !== null;
+    this.busy.textContent = message ?? "";
+    this.busy.hidden = message === null;
+  }
+
+  beatHint() {
+    if (!deckHasTrack(this.id)) {
+      return "Load a track first";
+    }
+    return this.analyzing ? "Finding the beat…" : "No beat found";
   }
 
   bindEvents() {
@@ -237,7 +287,8 @@ class Deck {
       this.updateProgress();
     });
 
-    this.waveform.addEventListener("pointerdown", (event) => {
+    // Jump on release, so a finger that scrolls the page over the waveform does not move the track.
+    this.waveform.addEventListener("click", (event) => {
       if (!Number.isFinite(this.audio.duration) || this.audio.duration <= 0) {
         return;
       }
@@ -259,15 +310,15 @@ class Deck {
     this.tempo.addEventListener("input", () => {
       const rate = playback_rate_for_tempo(Number(this.tempo.value));
       this.setPlaybackRate(rate);
-      this.timingStatus.textContent = "Manual tempo";
+      this.timingStatus.textContent = "";
       refreshSyncButtons();
     });
 
     this.keyLock.addEventListener("change", () => {
       setPitchPreservation(this.audio, this.keyLock.checked);
       this.timingStatus.textContent = this.keyLock.checked
-        ? "Key locked while tempo changes"
-        : "Pitch follows tempo";
+        ? "The pitch stays the same when the tempo changes"
+        : "The pitch rises and falls with the tempo";
     });
 
     this.syncButton.addEventListener("click", () => this.syncToOtherDeck());
@@ -282,7 +333,12 @@ class Deck {
       this.duration.textContent = formatTime(this.audio.duration);
       this.seek.disabled = false;
       this.setCueButton.disabled = false;
-      this.deckState.textContent = "Ready";
+      if (this.audio.paused) {
+        this.setState("ready");
+      }
+      if (this.analyzing && this.audio.duration > LONG_TRACK_SECONDS) {
+        this.setBusy("Long track: finding the beat can take a minute. You can already play it.");
+      }
       this.drawWaveform();
     });
 
@@ -294,33 +350,47 @@ class Deck {
     this.audio.addEventListener("timeupdate", () => this.updateProgress());
 
     this.audio.addEventListener("play", () => {
-      this.playButton.textContent = "Ⅱ Pause";
-      this.deckState.textContent = "Playing";
+      this.setState("playing");
       this.platter.classList.add("is-playing");
       this.startPlaybackAnimation();
     });
 
     this.audio.addEventListener("pause", () => {
-      this.playButton.textContent = "▶ Play";
-      this.deckState.textContent = this.audio.ended ? "Ended" : "Paused";
+      // Replacing a playing track also fires "pause", after the new track started loading.
+      if (this.audio.readyState >= HTMLMediaElement.HAVE_METADATA) {
+        this.setState(this.audio.ended ? "ended" : "paused");
+      }
       this.platter.classList.remove("is-playing");
       this.stopPlaybackAnimation();
+      renderTempoMatch();
     });
 
     this.audio.addEventListener("ended", () => {
-      this.playButton.textContent = "▶ Play";
-      this.deckState.textContent = "Ended";
+      this.setState("ended");
       this.platter.classList.remove("is-playing");
       this.stopPlaybackAnimation();
       this.updateProgress();
     });
 
-    this.audio.addEventListener("error", () => {
-      this.deckState.textContent = "Audio error";
-      this.playButton.disabled = true;
-      this.restartButton.disabled = true;
-      this.setCueButton.disabled = true;
-    });
+    this.audio.addEventListener("error", () => this.rejectTrack());
+  }
+
+  rejectTrack() {
+    const name = this.title.textContent;
+    this.analysisRequestId = ++state.nextAnalysisRequestId;
+    this.setBusy(null);
+    this.title.textContent = "No track loaded";
+    this.analysisStatus.textContent = "";
+    this.playButton.disabled = true;
+    this.restartButton.disabled = true;
+    this.setCueButton.disabled = true;
+    this.setState("error");
+    renderDeckMessage(
+      this.id,
+      `This browser cannot play “${name}”. The file may be damaged or in a format the browser does not know. Try an MP3 or WAV file.`,
+    );
+    this.updateLoopAvailability();
+    this.performance.refreshAvailability();
   }
 
   notifyPerformanceTransport(action) {
@@ -338,11 +408,12 @@ class Deck {
   }
 
   loadFile(file) {
-    const looksLikeAudio = file.type.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(file.name);
-    if (!looksLikeAudio) {
-      this.deckState.textContent = "Unsupported file";
+    showDeck(this.id);
+    if (!isSupportedAudioFile(file)) {
+      renderDeckMessage(this.id, `“${file.name}” is not an audio file. Use MP3, WAV, FLAC, OGG or M4A.`);
       return;
     }
+    renderDeckMessage(this.id, null);
 
     this.audio.pause();
     this.audio.currentTime = 0;
@@ -375,9 +446,10 @@ class Deck {
     this.cueButton.disabled = true;
     this.cueTime.textContent = "—";
     this.bpm.textContent = "—";
-    this.analysisStatus.textContent = "Decoding track…";
-    this.timingStatus.textContent = "Waiting for BPM analysis";
-    this.deckState.textContent = "Loading";
+    this.analysisStatus.textContent = "";
+    this.timingStatus.textContent = "";
+    this.setBusy("Reading the file…");
+    this.setState("loading");
     this.platter.classList.remove("is-playing");
     this.updateTimingReadout();
     this.updateLoopAvailability();
@@ -397,7 +469,9 @@ class Deck {
       }
 
       const mono = mixToMono(buffer);
-      this.analysisStatus.textContent = "Analyzing rhythm…";
+      if (buffer.duration <= LONG_TRACK_SECONDS) {
+        this.setBusy("Finding the beat…");
+      }
       state.analysisWorker.postMessage(
         {
           type: "analyze",
@@ -413,8 +487,15 @@ class Deck {
         return;
       }
       console.error(`Could not analyze deck ${this.id.toUpperCase()}`, error);
-      this.analysisStatus.textContent = "Analysis unavailable";
+      this.renderAnalysisFailure();
     }
+  }
+
+  renderAnalysisFailure() {
+    this.setBusy(null);
+    this.analysisStatus.textContent = "Could not find the beat. You can still play this track and set a cue.";
+    this.updateLoopAvailability();
+    this.performance.refreshAvailability();
   }
 
   applyAnalysis(message) {
@@ -428,15 +509,14 @@ class Deck {
     this.baseBpm = Number.isFinite(message.bpm) ? message.bpm : null;
     this.bpm.textContent = this.baseBpm === null ? "—" : this.baseBpm.toFixed(1);
 
+    this.setBusy(null);
     if (this.baseBpm !== null) {
       const confidence = Math.round(Math.max(0, Math.min(1, message.confidence)) * 100);
       this.analysisStatus.textContent = message.analysisLimited
-        ? `Rhythm ${confidence}% · first 15 min analyzed`
-        : `Rhythm confidence ${confidence}%`;
-      this.timingStatus.textContent = "Tempo ready";
+        ? `${confidence}% sure · beats found for the first 15 minutes`
+        : `${confidence}% sure`;
     } else {
-      this.analysisStatus.textContent = "No stable tempo detected";
-      this.timingStatus.textContent = "Sync unavailable without BPM";
+      this.analysisStatus.textContent = "No steady tempo found, so tempo matching is off for this track.";
     }
 
     this.updateTimingReadout();
@@ -453,25 +533,35 @@ class Deck {
 
     console.error(`Rhythm analysis failed for deck ${this.id.toUpperCase()}: ${message.message}`);
     this.baseBpm = null;
-    this.analysisStatus.textContent = "Analysis unavailable";
-    this.timingStatus.textContent = "Timing controls need analysis";
+    this.renderAnalysisFailure();
     this.updateTimingReadout();
-    this.updateLoopAvailability();
-    this.performance.refreshAvailability();
     refreshSyncButtons();
   }
 
   async play() {
-    await ensureAudioContext();
+    // Without a click on the page the browser never resumes the sound, and gives no error either.
+    const blockedNotice = setTimeout(
+      () => renderDeckMessage(this.id, SOUND_BLOCKED_MESSAGE),
+      SOUND_BLOCKED_NOTICE_MS,
+    );
+    try {
+      await ensureAudioContext();
+    } finally {
+      clearTimeout(blockedNotice);
+    }
     this.ensureAudioGraph();
     applyMixerGains();
     applyMonitoringGains();
 
     try {
       await this.audio.play();
+      renderDeckMessage(this.id, null);
     } catch (error) {
+      if (error?.name === "AbortError" || this.audio.error) {
+        return;
+      }
       console.error(`Could not play deck ${this.id.toUpperCase()}`, error);
-      this.deckState.textContent = "Playback blocked";
+      renderDeckMessage(this.id, SOUND_BLOCKED_MESSAGE);
     }
   }
 
@@ -524,9 +614,14 @@ class Deck {
     this.updateTimingReadout();
   }
 
+  currentBpm() {
+    return this.baseBpm === null ? Number.NaN : effective_bpm(this.baseBpm, this.audio.playbackRate);
+  }
+
   updateTimingReadout() {
-    const bpm = this.baseBpm === null ? Number.NaN : effective_bpm(this.baseBpm, this.audio.playbackRate);
+    const bpm = this.currentBpm();
     this.effectiveBpm.textContent = Number.isFinite(bpm) ? `${bpm.toFixed(1)} BPM` : "— BPM";
+    renderTempoMatch();
   }
 
   syncToOtherDeck() {
@@ -538,14 +633,14 @@ class Deck {
     const plan = plan_sync(this.baseBpm, otherDeck.baseBpm, otherDeck.audio.playbackRate);
     try {
       if (!plan.valid()) {
-        this.timingStatus.textContent = "Sync unavailable";
+        this.timingStatus.textContent = "These two tempos cannot be matched";
         return;
       }
 
       this.setPlaybackRate(plan.playback_rate());
       this.timingStatus.textContent = plan.limited()
-        ? `Closest BPM match · target ${plan.target_bpm().toFixed(1)} BPM`
-        : `BPM synced to Deck ${otherDeck.id.toUpperCase()} · ${plan.target_bpm().toFixed(1)} BPM`;
+        ? `As close as the tempo slider allows. Deck ${otherDeck.id.toUpperCase()} runs at ${plan.target_bpm().toFixed(1)} BPM`
+        : `Tempo set to Deck ${otherDeck.id.toUpperCase()}: ${plan.target_bpm().toFixed(1)} BPM`;
     } finally {
       plan.free();
     }
@@ -559,7 +654,7 @@ class Deck {
     const plan = plan_beat_loop(this.beats, this.audio.currentTime, beatCount, this.audio.duration);
     try {
       if (!plan.valid()) {
-        this.loopStatus.textContent = "No complete analyzed beat window here";
+        this.loopStatus.textContent = "Not enough beats here";
         return;
       }
 
@@ -578,9 +673,9 @@ class Deck {
   applyLoopState(loop) {
     this.activeLoop = loop;
     this.loopOffButton.disabled = false;
-    this.loopStatus.textContent = `${loop.beatCount}-beat loop · ${formatTimePrecise(loop.start)}–${formatTimePrecise(loop.end)}`;
+    this.loopStatus.textContent = `Looping ${formatTimePrecise(loop.start)}–${formatTimePrecise(loop.end)}`;
     for (const button of this.loopButtons) {
-      button.classList.toggle("is-active", Number(button.dataset.loopBeats) === loop.beatCount);
+      setPressed(button, Number(button.dataset.loopBeats) === loop.beatCount);
     }
     this.drawWaveform();
   }
@@ -590,7 +685,7 @@ class Deck {
     this.loopOffButton.disabled = true;
     this.loopStatus.textContent = "Loop off";
     for (const button of this.loopButtons) {
-      button.classList.remove("is-active");
+      setPressed(button, false);
     }
     this.drawWaveform();
   }
@@ -602,7 +697,7 @@ class Deck {
       button.disabled = !available || this.beats.length <= beatCount;
     }
     if (!available && !this.activeLoop) {
-      this.loopStatus.textContent = "Beat grid required";
+      this.loopStatus.textContent = this.beatHint();
     } else if (!this.activeLoop) {
       this.loopStatus.textContent = "Loop off";
     }
@@ -667,6 +762,7 @@ class Deck {
   updateProgress() {
     this.current.textContent = formatTime(this.audio.currentTime);
     this.performance.updatePositionReadout();
+    renderTempoMatch();
 
     if (!Number.isFinite(this.audio.duration) || this.audio.duration <= 0) {
       this.seek.value = "0";
@@ -699,9 +795,10 @@ class Deck {
     const rootStyle = getComputedStyle(document.documentElement);
     const accent = rootStyle.getPropertyValue(this.id === "a" ? "--accent-a" : "--accent-b").trim();
     const mixAccent = rootStyle.getPropertyValue("--accent-mix").trim();
+    const playheadColor = rootStyle.getPropertyValue("--text").trim();
     const center = height / 2;
 
-    context.strokeStyle = "rgba(255, 255, 255, 0.10)";
+    context.strokeStyle = rootStyle.getPropertyValue("--line").trim();
     context.lineWidth = 1;
     context.beginPath();
     context.moveTo(0, center);
@@ -782,8 +879,8 @@ class Deck {
 
     if (duration > 0) {
       const playheadX = (this.audio.currentTime / duration) * width;
-      context.strokeStyle = "rgba(255, 255, 255, 0.92)";
-      context.lineWidth = 1.5;
+      context.strokeStyle = playheadColor;
+      context.lineWidth = 2;
       context.beginPath();
       context.moveTo(playheadX, 0);
       context.lineTo(playheadX, height);
@@ -891,8 +988,81 @@ function applyMixerGains() {
   deckA?.applyGain();
   deckB?.applyGain();
 
-  document.querySelector("#gain-a").textContent = state.mixer.deck_a_gain().toFixed(3);
-  document.querySelector("#gain-b").textContent = state.mixer.deck_b_gain().toFixed(3);
+  renderChannelOutput("a", state.mixer.deck_a_gain());
+  renderChannelOutput("b", state.mixer.deck_b_gain());
+}
+
+function renderChannelOutput(id, gain) {
+  const silent = gain < 0.001;
+  const volumeOff = Number(document.querySelector<HTMLInputElement>(`#deck-${id}-level`).value) === 0;
+  const label = document.querySelector<HTMLElement>(`#gain-${id}`);
+  label.textContent = silent
+    ? volumeOff
+      ? "Silent: volume is at 0"
+      : `Silent: crossfader is fully on ${id === "a" ? "B" : "A"}`
+    : "In the mix";
+  label.classList.toggle("is-silent", silent);
+  document.querySelector<HTMLElement>(`#gain-${id}-bar`).style.width = `${Math.round(gain * 100)}%`;
+}
+
+function setPressed(button, pressed) {
+  button.classList.toggle("is-active", pressed);
+  button.setAttribute("aria-pressed", String(pressed));
+}
+
+function renderTempoMatch() {
+  const deckA = state.decks.get("a");
+  const deckB = state.decks.get("b");
+  if (!deckA || !deckB) {
+    return;
+  }
+
+  const difference = Math.abs(deckA.currentBpm() - deckB.currentBpm());
+  const sameTempo = difference < SAME_TEMPO_BPM;
+  const beatDistance = deckA.audio.paused || deckB.audio.paused
+    ? null
+    : beatPhaseDistance(deckA.performance.beatPhase, deckB.performance.beatPhase);
+  const wereAligned = state.beatsAligned;
+  state.beatsAligned =
+    sameTempo &&
+    beatDistance !== null &&
+    beatDistance < (wereAligned ? ALIGNMENT_LOST_ABOVE_BEATS : ALIGNED_BELOW_BEATS);
+
+  for (const deck of [deckA, deckB]) {
+    if (wereAligned && !state.beatsAligned) {
+      deck.timingStatus.textContent = "";
+    }
+    setPressed(deck.syncButton, sameTempo);
+    setPressed(deck.performance.phaseSyncButton, state.beatsAligned);
+  }
+
+  const output = document.querySelector<HTMLElement>("#tempo-match");
+  const text = Number.isNaN(difference)
+    ? describeMissingTempo(deckA, deckB)
+    : state.beatsAligned
+      ? "Same tempo, beats aligned"
+      : sameTempo
+        ? "Same tempo"
+        : `${difference.toFixed(1)} BPM apart`;
+  if (output.textContent !== text) {
+    output.textContent = text;
+  }
+  output.classList.toggle("is-matched", sameTempo);
+}
+
+function describeMissingTempo(deckA, deckB) {
+  if (!deckHasTrack("a") || !deckHasTrack("b")) {
+    return "Load two tracks to compare their tempo.";
+  }
+  return deckA.analyzing || deckB.analyzing ? "Finding the beat…" : "One track has no steady tempo to match.";
+}
+
+function beatPhaseDistance(left, right) {
+  if (left === null || right === null) {
+    return null;
+  }
+  const distance = Math.abs(left - right);
+  return Math.min(distance, 1 - distance);
 }
 
 function applyMonitoringGains() {
@@ -913,6 +1083,7 @@ function refreshSyncButtons() {
   deckB.syncButton.disabled = !ready;
   deckA.performance.refreshAvailability();
   deckB.performance.refreshAvailability();
+  renderTempoMatch();
 }
 
 function bindCrossfader() {
@@ -937,11 +1108,10 @@ function installMonitoringUi() {
   }
 
   for (const id of ["a", "b"]) {
-    const cueRow = document.querySelector(`#deck-${id}-cue`)?.closest(".cue-row");
-    cueRow?.insertAdjacentHTML(
+    document.querySelector(`[data-deck="${id}"] .transport`).insertAdjacentHTML(
       "afterend",
-      `<div class="monitor-cue-row">
-        <span>Pre-fader monitor</span>
+      `<div class="monitor-cue-row monitor-only">
+        <span>Hear this deck in the headphones only</span>
         <button id="deck-${id}-monitor-cue" class="mini-button monitor-cue-button" type="button" aria-pressed="false" disabled>
           Headphones: off
         </button>
@@ -949,33 +1119,33 @@ function installMonitoringUi() {
     );
   }
 
-  const engineNote = document.querySelector(".mixer-center .engine-note");
-  engineNote?.insertAdjacentHTML(
-    "beforebegin",
-    `<section class="monitoring-panel" aria-label="Headphone monitoring">
+  document.querySelector(".mixer-center").insertAdjacentHTML(
+    "beforeend",
+    `<section class="monitoring-panel" aria-label="Headphones">
       <div class="monitoring-heading">
-        <strong>Headphone monitoring</strong>
-        <output id="monitor-routing-status" class="monitor-routing-status" aria-live="polite">
-          Checking browser output routing…
-        </output>
+        <strong>Headphones</strong>
+        <output id="monitor-routing-status" class="monitor-routing-status" aria-live="polite"></output>
       </div>
-      <div class="monitor-routing-actions">
+      <div class="monitor-routing-actions monitor-only">
         <button id="choose-headphones" class="mini-button" type="button">Choose headphones</button>
-        <button id="choose-master-output" class="mini-button" type="button">Choose master output</button>
+        <button id="choose-master-output" class="mini-button" type="button">Choose speakers</button>
       </div>
-      <label class="monitor-control" for="monitor-mix">
-        <span class="monitor-control-heading"><span>Cue ↔ Master</span><output id="monitor-mix-value">Cue</output></span>
+      <label class="monitor-control monitor-only" for="monitor-mix">
+        <span class="monitor-control-heading"><span>In the headphones</span><output id="monitor-mix-value">Chosen deck</output></span>
         <input id="monitor-mix" type="range" min="0" max="100" value="0" disabled />
       </label>
-      <label class="monitor-control" for="monitor-level">
-        <span class="monitor-control-heading"><span>Headphone level</span><output id="monitor-level-value">75%</output></span>
+      <label class="monitor-control monitor-only" for="monitor-level">
+        <span class="monitor-control-heading"><span>Headphone volume</span><output id="monitor-level-value">75%</output></span>
         <input id="monitor-level" type="range" min="0" max="100" value="75" disabled />
       </label>
-      <p class="monitor-note">
-        Deck cue is pre-fader. Master monitoring follows the Rust-owned deck gains and crossfader. Separate outputs require secure browser audio-output APIs.
-      </p>
     </section>`,
   );
+
+  // Most browsers cannot play to a second output. There the controls could never work, so only the reason is shown.
+  const supported = state.outputRouter.supportsOutputSelection();
+  for (const element of document.querySelectorAll<HTMLElement>(".monitor-only")) {
+    element.hidden = !supported;
+  }
 }
 
 function bindMonitoring() {
@@ -1042,12 +1212,12 @@ function bindMonitoring() {
     setMonitoringControlsEnabled(false);
     updateMonitorCueButtons();
     applyMonitoringGains();
-    renderRoutingStatus("Headphone output disconnected; cue routing stopped");
+    renderRoutingStatus("The headphones were disconnected. Choose them again to listen ahead.");
   });
 
   state.outputRouter.addEventListener("masteroutputlost", () => {
     state.outputLabels.master = "System default";
-    renderRoutingStatus("Selected master output disconnected; browser fallback applies");
+    renderRoutingStatus("The chosen speakers were disconnected. The mix plays on the system's default output.");
   });
 
   setMonitoringControlsEnabled(false);
@@ -1079,12 +1249,13 @@ function renderRoutingStatus(override = null) {
   }
 
   if (!state.outputRouter.supportsOutputSelection()) {
-    output.textContent = "Separate headphone output selection is unavailable in this browser; master playback is unchanged.";
+    output.textContent =
+      "This browser plays everything on one output, so you cannot listen ahead on headphones. Firefox on a computer can.";
     return;
   }
 
-  const headphones = state.outputLabels.headphones ?? "not selected";
-  output.textContent = `Master: ${state.outputLabels.master} · Headphones: ${headphones}`;
+  const headphones = state.outputLabels.headphones ?? "not chosen";
+  output.textContent = `Speakers: ${state.outputLabels.master} · Headphones: ${headphones}`;
 }
 
 function describeOutputError(error, fallback) {
@@ -1099,12 +1270,12 @@ function describeOutputError(error, fallback) {
 
 function describeMonitorMix(value) {
   if (value <= 0) {
-    return "Cue";
+    return "Chosen deck";
   }
   if (value >= 100) {
-    return "Master";
+    return "Full mix";
   }
-  return `${value}% Master`;
+  return `${value}% full mix`;
 }
 
 function bindAnalysisWorker() {
@@ -1126,19 +1297,19 @@ function bindAnalysisWorker() {
   state.analysisWorker.addEventListener("error", (error) => {
     console.error("Track analysis worker failed", error);
     for (const deck of state.decks.values()) {
-      deck.analysisStatus.textContent = "Analysis worker unavailable";
-      deck.timingStatus.textContent = "Timing controls need analysis";
-      deck.performance.refreshAvailability();
+      if (deck.analyzing) {
+        deck.renderAnalysisFailure();
+      }
     }
   });
 }
 
 function describeCrossfader(value) {
   if (value === 0) {
-    return "Center";
+    return "Center: both decks";
   }
-
-  return `${Math.abs(value)}% toward ${value < 0 ? "A" : "B"}`;
+  const deck = value < 0 ? "A" : "B";
+  return Math.abs(value) === 100 ? `Only Deck ${deck}` : `${Math.abs(value)}% toward ${deck}`;
 }
 
 async function start() {
@@ -1172,12 +1343,28 @@ async function start() {
   refreshSyncButtons();
   applyMixerGains();
   applyMonitoringGains();
+  bindAppearance();
+  enableDeckLoading();
+}
+
+function bindAppearance() {
+  // The waveforms are painted with the theme colours, so repaint them when the theme changes.
+  new MutationObserver(() => {
+    for (const deck of state.decks.values()) {
+      deck.drawWaveform();
+    }
+  }).observe(document.documentElement, { attributeFilter: ["data-color-scheme", "data-contrast", "data-color-vision"] });
+
+  sharedSession.addEventListener("change", () => {
+    for (const deck of state.decks.values()) {
+      deck.refreshToneControls();
+    }
+  });
 }
 
 start().catch((error) => {
   console.error("DJ Party failed to initialize", error);
-  const sessionStatus = document.querySelector(".session-status");
-  sessionStatus.textContent = "Mixer engine unavailable";
+  showMixerFailure();
 });
 
 window.addEventListener("beforeunload", () => {

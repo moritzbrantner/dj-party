@@ -38,6 +38,8 @@ cp "$ROOT_DIR/web/analysis.css" "$OUTPUT_DIR/analysis.css"
 cp "$ROOT_DIR/web/monitoring.css" "$OUTPUT_DIR/monitoring.css"
 cp "$ROOT_DIR/web/effects.css" "$OUTPUT_DIR/effects.css"
 cp "$ROOT_DIR/web/settings.css" "$OUTPUT_DIR/settings.css"
+cp "$ROOT_DIR/web/favicon.svg" "$OUTPUT_DIR/favicon.svg"
+cp "$ROOT_DIR/web/social-preview.png" "$OUTPUT_DIR/social-preview.png"
 touch "$OUTPUT_DIR/.nojekyll"
 
 for required in \
@@ -72,6 +74,8 @@ for required in \
   "$OUTPUT_DIR/monitoring.css" \
   "$OUTPUT_DIR/effects.css" \
   "$OUTPUT_DIR/settings.css" \
+  "$OUTPUT_DIR/favicon.svg" \
+  "$OUTPUT_DIR/social-preview.png" \
   "$OUTPUT_DIR/pkg/dj_party.js" \
   "$OUTPUT_DIR/pkg/dj_party_bg.wasm"
 do

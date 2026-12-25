@@ -25,19 +25,15 @@ export function installDeckEffectsUi() {
       "afterend",
       `<section id="deck-${id}-effects" class="effects-panel" aria-label="Deck ${id.toUpperCase()} EQ and filter">
         <div class="effects-heading">
-          <div>
-            <span class="effects-kicker">Channel tone</span>
-            <strong>EQ / Filter</strong>
-          </div>
+          <strong>EQ and filter</strong>
           <button id="deck-${id}-effects-reset" class="mini-button" type="button">Reset</button>
         </div>
         <div class="effects-controls">
           ${effectControl(id, "low", "Low", "0.0 dB")}
           ${effectControl(id, "mid", "Mid", "0.0 dB")}
           ${effectControl(id, "high", "High", "0.0 dB")}
-          ${effectControl(id, "filter", "Filter", "Bypass")}
+          ${effectControl(id, "filter", "Filter", "Off")}
         </div>
-        <p class="effects-note">EQ and filter are pre-fader, so the headphone cue hears the same channel tone as the deck.</p>
       </section>`,
     );
   }
@@ -181,12 +177,18 @@ export class DeckEffects {
     this.outputs.high.textContent = formatDb(plan.high_gain_db());
 
     if (!plan.filter_enabled() || plan.filter_mode() === FILTER_BYPASS) {
-      this.outputs.filter.textContent = "Bypass";
+      this.outputs.filter.textContent = "Off";
       return;
     }
 
-    const label = plan.filter_mode() === FILTER_LOW_PASS ? "LPF" : "HPF";
-    this.outputs.filter.textContent = `${label} ${formatFrequency(plan.filter_frequency_hz())}`;
+    const kept = plan.filter_mode() === FILTER_LOW_PASS ? "Below" : "Above";
+    this.outputs.filter.textContent = `${kept} ${formatFrequency(plan.filter_frequency_hz())}`;
+  }
+
+  setEnabled(enabled) {
+    for (const control of [...Object.values(this.controls), this.resetButton] as (HTMLInputElement | HTMLButtonElement)[]) {
+      control.disabled = !enabled;
+    }
   }
 
   destroy() {
