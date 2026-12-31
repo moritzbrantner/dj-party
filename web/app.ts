@@ -28,6 +28,7 @@ installCollaborativeAssetTransfer(library);
 installDesk(library);
 try {
   const mixerModule = await import("./mixer-app.js");
+  mixerModule.subscribeDeckLoads((load) => void library?.saveDeckLoad(load));
   installCollaborativeMixer();
   installCollaborativePlayback(mixerModule);
 } catch (error) {

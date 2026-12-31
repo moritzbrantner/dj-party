@@ -8,7 +8,7 @@ import {
   showMixerFailure,
 } from "./desk.js";
 import { DeckEffects, installDeckEffectsUi } from "./effects.js";
-import { isSupportedAudioFile } from "./library.js";
+import { type DeckLoad, isSupportedAudioFile } from "./library.js";
 import { applyMediaPlayState, seekSettled, subscribeMediaTransport } from "./media-transport.js";
 import { PerformanceControls } from "./performance.js";
 import { sharedSession } from "./shared-session.js";
@@ -49,6 +49,8 @@ const state = {
   beatsAligned: false,
 };
 
+const deckLoadListeners = new Set<(load: DeckLoad) => void>();
+
 class Deck {
   declare activeLoop: any;
   declare analysisRequestId: any;
@@ -76,6 +78,7 @@ class Deck {
   declare keyLock: any;
   declare level: any;
   declare levelValue: any;
+  declare loadingFile: File | null;
   declare loopButtons: any;
   declare loopControls: any;
   declare loopOffButton: any;
@@ -113,6 +116,7 @@ class Deck {
     this.gainNode = null;
     this.cueGainNode = null;
     this.objectUrl = null;
+    this.loadingFile = null;
     this.analysisRequestId = 0;
     this.analyzing = false;
     this.waveformData = null;
@@ -340,6 +344,7 @@ class Deck {
         this.setBusy("Long track: finding the beat can take a minute. You can already play it.");
       }
       this.drawWaveform();
+      this.settleLoad(true);
     });
 
     this.audio.addEventListener("durationchange", () => {
@@ -391,6 +396,19 @@ class Deck {
     );
     this.updateLoopAvailability();
     this.performance.refreshAvailability();
+    this.settleLoad(false);
+  }
+
+  /** Reports, once per loaded file, whether this deck can play it. A file that was replaced first is never reported. */
+  settleLoad(loaded: boolean) {
+    const file = this.loadingFile;
+    if (!file) {
+      return;
+    }
+    this.loadingFile = null;
+    for (const listener of deckLoadListeners) {
+      listener({ deckId: this.id, file, loaded });
+    }
   }
 
   notifyPerformanceTransport(action) {
@@ -431,6 +449,7 @@ class Deck {
       URL.revokeObjectURL(this.objectUrl);
     }
 
+    this.loadingFile = file;
     this.objectUrl = URL.createObjectURL(file);
     this.audio.src = this.objectUrl;
     this.audio.load();
@@ -1377,6 +1396,12 @@ window.addEventListener("beforeunload", () => {
     deck.destroy();
   }
 });
+
+/** Calls the listener for each file a deck was given, once the deck can play it or has rejected it. */
+export function subscribeDeckLoads(listener: (load: DeckLoad) => void) {
+  deckLoadListeners.add(listener);
+  return () => deckLoadListeners.delete(listener);
+}
 
 export function subscribeDeckPerformanceTransport(deckId, listener) {
   const deck = state.decks.get(deckId);
