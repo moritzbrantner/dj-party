@@ -14,12 +14,10 @@ type DemoSong = {
   arpSteps: readonly number[];
 };
 
-// The tempo analysis works in steps of about 2.5 BPM. Both songs sit exactly on a step
-// at the usual 48 kHz, so matching them by the shown BPM really keeps them together.
 const DEMO_SONGS:Record<"a" | "b", DemoSong> = {
   a: {
     name: "Demo track 1.wav",
-    bpm: 5_625 / 46,
+    bpm: 122,
     bars: 48,
     chords: [
       [57, 60, 64],
@@ -32,7 +30,7 @@ const DEMO_SONGS:Record<"a" | "b", DemoSong> = {
   },
   b: {
     name: "Demo track 2.wav",
-    bpm: 125,
+    bpm: 126,
     bars: 48,
     chords: [
       [57, 60, 64],
