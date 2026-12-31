@@ -450,6 +450,47 @@ mod tests {
         assert!(analysis.beats().is_empty());
     }
 
+    // audio-analysis#301: at the browser's usual 48 kHz the tempo used to snap to
+    // whole analysis frames (125.0 for 126 BPM), so BPM Sync drifted by a beat a minute.
+    #[test]
+    fn steady_kick_track_reports_its_tempo_within_a_tenth_of_a_bpm() {
+        let sample_rate = 48_000_u32;
+        let rate = f64::from(sample_rate);
+        let mut kick = vec![0.0_f32; (rate * 0.24) as usize];
+        let mut phase = 0.0_f64;
+        for (index, sample) in kick.iter_mut().enumerate() {
+            let time = index as f64 / rate;
+            phase += std::f64::consts::TAU * (48.0 + 110.0 * (-time * 32.0).exp()) / rate;
+            *sample = (phase.sin() * (-time * 13.0).exp() * 0.9) as f32;
+        }
+
+        let tempos = [122.0_f64, 126.0];
+        let readings = tempos.map(|tempo| {
+            let mut samples = vec![0.0_f32; sample_rate as usize * 30];
+            let beat_samples = rate * 60.0 / tempo;
+            for beat in 0.. {
+                let start = (beat as f64 * beat_samples).round() as usize;
+                if start + kick.len() > samples.len() {
+                    break;
+                }
+                for (offset, value) in kick.iter().enumerate() {
+                    samples[start + offset] += value;
+                }
+            }
+
+            let analysis = analyze_track_rhythm(&samples, sample_rate).expect("analyze kicks");
+            f64::from(analysis.bpm())
+        });
+
+        assert!(
+            tempos
+                .iter()
+                .zip(readings)
+                .all(|(tempo, reading)| (reading - tempo).abs() < 0.1),
+            "{tempos:?} BPM read as {readings:?}"
+        );
+    }
+
     // Product acceptance for the upstream audio-analysis semantic case
     // `dj-party-analyzed-quantized-loops` (audio-analysis-rhythm
     // tests/fixtures/consumer-scenarios.v1.json). Reusable analysis failures go

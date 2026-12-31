@@ -7,7 +7,9 @@ const MAX_BEAT_MARKERS = 32_768;
 const MAX_DOWNBEAT_MARKERS = 8_192;
 const MAX_ANALYSIS_SECONDS = 15 * 60;
 
-export const ANALYSIS_CACHE_NAMESPACE = "rhythm-v1-waveform720-limit900";
+// Raise the rhythm version whenever the pinned analysis reports other values for the
+// same audio, or browsers keep showing what they cached. v2: tempo finer than one frame.
+export const ANALYSIS_CACHE_NAMESPACE = "rhythm-v2-waveform720-limit900";
 
 let databasePromise = null;
 
