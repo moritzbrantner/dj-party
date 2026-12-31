@@ -39,6 +39,9 @@ export function formatFileSize(bytes) {
   return `${value.toFixed(digits)} ${units[unitIndex]}`;
 }
 
+/** What a deck reports about a file it was given: whether it can play it. */
+export type DeckLoad = { deckId: string; file: File; loaded: boolean };
+
 function importItem(value) {
   if (value?.file) {
     return {
@@ -171,9 +174,9 @@ class TrackStore {
 }
 
 class BrowserTrackLibrary {
-  declare deckPersistenceSkips: any;
   declare importSurface: any;
   declare list: any;
+  declare placedFiles: WeakSet<File>;
   declare ready: any;
   declare records: any;
   declare search: any;
@@ -190,7 +193,7 @@ class BrowserTrackLibrary {
     this.list = null;
     this.search = null;
     this.importSurface = null;
-    this.deckPersistenceSkips = new Set();
+    this.placedFiles = new WeakSet();
     this.ready = Promise.resolve(false);
   }
 
@@ -198,7 +201,6 @@ class BrowserTrackLibrary {
     this.installStylesheet();
     this.installMarkup();
     this.bindLibraryEvents();
-    this.bindDeckPersistence();
     this.ready = this.loadInitialRecords();
     return this;
   }
@@ -295,29 +297,15 @@ class BrowserTrackLibrary {
     });
   }
 
-  bindDeckPersistence() {
-    for (const id of ["a", "b"]) {
-      const input = document.querySelector<HTMLInputElement>(`#deck-${id}-file`);
-      input?.addEventListener(
-        "change",
-        () => {
-          if (this.deckPersistenceSkips.delete(id)) {
-            return;
-          }
-          void this.importFiles([...(input.files ?? [])], { silent: true });
-        },
-        { capture: true },
-      );
-
-      const dropZone = document.querySelector(`#deck-${id}-drop-zone`);
-      dropZone?.addEventListener(
-        "drop",
-        (event) => {
-          void this.importFiles([...(event.dataTransfer?.files ?? [])], { silent: true });
-        },
-        { capture: true },
-      );
+  /**
+   * Keeps a file that was chosen or dropped on a deck, once the deck reports that it can play it.
+   * Files the library put on the deck itself are left alone.
+   */
+  async saveDeckLoad({ file, loaded }: DeckLoad) {
+    if (!loaded || this.placedFiles.has(file)) {
+      return null;
     }
+    return this.importFiles([file], { silent: true });
   }
 
   async loadInitialRecords() {
@@ -493,7 +481,9 @@ class BrowserTrackLibrary {
 
     transfer.items.add(file);
     input.files = transfer.files;
-    this.deckPersistenceSkips.add(deckId);
+    // The deck reports the file object it reads from its input, so remember that one.
+    const [placed] = input.files;
+    this.placedFiles.add(placed);
     input.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   }

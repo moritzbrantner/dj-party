@@ -9,6 +9,7 @@ belongs to Rust and what to the browser is in [AGENTS.md](../AGENTS.md).
 - ZIP extraction must remain fail-closed and bounded. Reject encrypted, multi-disk, ZIP64, malformed, oversized, unsupported-compression, truncated, and CRC-mismatched relevant entries rather than partially trusting them.
 - M3U/M3U8 import is local-reference metadata only. Never fetch remote playlist URLs; unmatched references stay unavailable. Playlist actions must call the existing saved-track deck loader.
 - The browser-local music collection must reuse the existing deck file-selection/loading path when loading a saved track. Do not duplicate deck reset, analysis, transport, or mixer semantics inside the library adapter.
+- A file chosen or dropped on a deck is saved only after that deck reports that it can play it (`subscribeDeckLoads`). Files the library places on a deck itself (saved, playlist and demo tracks) are not saved again.
 - Local library import must be idempotent for the same file identity; re-importing the same track must not create duplicate collection rows.
 
 ## Analysis cache
