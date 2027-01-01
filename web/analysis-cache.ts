@@ -9,7 +9,8 @@ const MAX_ANALYSIS_SECONDS = 15 * 60;
 
 // Raise the rhythm version whenever the pinned analysis reports other values for the
 // same audio, or browsers keep showing what they cached. v2: tempo finer than one frame.
-export const ANALYSIS_CACHE_NAMESPACE = "rhythm-v2-waveform720-limit900";
+// v3: fast tracks no longer read a third of their tempo.
+export const ANALYSIS_CACHE_NAMESPACE = "rhythm-v3-waveform720-limit900";
 
 let databasePromise = null;
 
