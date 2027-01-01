@@ -452,6 +452,8 @@ mod tests {
 
     // audio-analysis#301: at the browser's usual 48 kHz the tempo used to snap to
     // whole analysis frames (125.0 for 126 BPM), so BPM Sync drifted by a beat a minute.
+    // audio-analysis#309: a fast track used to read a third of its tempo (58 for 174 BPM)
+    // where three beats fell on a whole frame and one beat did not.
     #[test]
     fn steady_kick_track_reports_its_tempo_within_a_tenth_of_a_bpm() {
         let sample_rate = 48_000_u32;
@@ -464,9 +466,9 @@ mod tests {
             *sample = (phase.sin() * (-time * 13.0).exp() * 0.9) as f32;
         }
 
-        let tempos = [122.0_f64, 126.0];
-        let readings = tempos.map(|tempo| {
-            let mut samples = vec![0.0_f32; sample_rate as usize * 30];
+        let tracks = [(122.0_f64, 30_usize), (126.0, 30), (174.0, 40)];
+        let readings = tracks.map(|(tempo, seconds)| {
+            let mut samples = vec![0.0_f32; sample_rate as usize * seconds];
             let beat_samples = rate * 60.0 / tempo;
             for beat in 0.. {
                 let start = (beat as f64 * beat_samples).round() as usize;
@@ -483,11 +485,11 @@ mod tests {
         });
 
         assert!(
-            tempos
+            tracks
                 .iter()
                 .zip(readings)
-                .all(|(tempo, reading)| (reading - tempo).abs() < 0.1),
-            "{tempos:?} BPM read as {readings:?}"
+                .all(|((tempo, _), reading)| (reading - tempo).abs() < 0.1),
+            "{tracks:?} (BPM, seconds) read as {readings:?}"
         );
     }
 
