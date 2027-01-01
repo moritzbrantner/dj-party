@@ -454,20 +454,31 @@ mod tests {
     // whole analysis frames (125.0 for 126 BPM), so BPM Sync drifted by a beat a minute.
     // audio-analysis#309: a fast track used to read a third of its tempo (58 for 174 BPM)
     // where three beats fell on a whole frame and one beat did not.
+    // audio-analysis#314: with a hi-hat between the kicks a fast track used to read two
+    // thirds of its tempo (116 for 174 BPM), a pulse that meets a kick and a hat in turn.
     #[test]
     fn steady_kick_track_reports_its_tempo_within_a_tenth_of_a_bpm() {
-        let sample_rate = 48_000_u32;
-        let rate = f64::from(sample_rate);
-        let mut kick = vec![0.0_f32; (rate * 0.24) as usize];
-        let mut phase = 0.0_f64;
-        for (index, sample) in kick.iter_mut().enumerate() {
-            let time = index as f64 / rate;
-            phase += std::f64::consts::TAU * (48.0 + 110.0 * (-time * 32.0).exp()) / rate;
-            *sample = (phase.sin() * (-time * 13.0).exp() * 0.9) as f32;
-        }
+        // With `hat`, the first kick of each bar is accented (0.9 against 0.7) and a
+        // closed hi-hat sits halfway between the kicks: 4 ms of a 6 kHz sine at 0.25
+        // that decays linearly.
+        let tracks = [
+            (48_000_u32, 122.0_f64, 30_usize, false),
+            (48_000, 126.0, 30, false),
+            (48_000, 174.0, 40, false),
+            (48_000, 174.0, 120, true),
+            (44_100, 196.0, 30, true),
+        ];
+        let readings = tracks.map(|(sample_rate, tempo, seconds, hat)| {
+            let rate = f64::from(sample_rate);
+            let mut kick = vec![0.0_f64; (rate * 0.24) as usize];
+            let mut phase = 0.0_f64;
+            for (index, sample) in kick.iter_mut().enumerate() {
+                let time = index as f64 / rate;
+                phase += std::f64::consts::TAU * (48.0 + 110.0 * (-time * 32.0).exp()) / rate;
+                *sample = phase.sin() * (-time * 13.0).exp();
+            }
+            let hat_samples = (rate * 0.004) as usize;
 
-        let tracks = [(122.0_f64, 30_usize), (126.0, 30), (174.0, 40)];
-        let readings = tracks.map(|(tempo, seconds)| {
             let mut samples = vec![0.0_f32; sample_rate as usize * seconds];
             let beat_samples = rate * 60.0 / tempo;
             for beat in 0.. {
@@ -475,8 +486,17 @@ mod tests {
                 if start + kick.len() > samples.len() {
                     break;
                 }
+                let level = if hat && beat % 4 != 0 { 0.7 } else { 0.9 };
                 for (offset, value) in kick.iter().enumerate() {
-                    samples[start + offset] += value;
+                    samples[start + offset] += (value * level) as f32;
+                }
+                if hat {
+                    let start = ((beat as f64 + 0.5) * beat_samples).round() as usize;
+                    for offset in 0..hat_samples {
+                        let decay = 1.0 - offset as f64 / hat_samples as f64;
+                        let wave = (std::f64::consts::TAU * 6_000.0 * offset as f64 / rate).sin();
+                        samples[start + offset] += (0.25 * decay * wave) as f32;
+                    }
                 }
             }
 
@@ -488,8 +508,8 @@ mod tests {
             tracks
                 .iter()
                 .zip(readings)
-                .all(|((tempo, _), reading)| (reading - tempo).abs() < 0.1),
-            "{tracks:?} (BPM, seconds) read as {readings:?}"
+                .all(|((_, tempo, _, _), reading)| (reading - tempo).abs() < 0.1),
+            "{tracks:?} (sample rate, BPM, seconds, hat) read as {readings:?}"
         );
     }
 
